@@ -3,7 +3,7 @@
 
 import type { Control, Device } from './ui.ts'
 
-export type Kind = 'box' | 'ellipse' | 'diamond' | 'text' | 'sticky' | 'frame' | 'arrow' | 'pen'
+export type Kind = 'box' | 'ellipse' | 'diamond' | 'text' | 'sticky' | 'frame' | 'image' | 'arrow' | 'pen'
 export type Color = 'black' | 'grey' | 'blue' | 'violet' | 'green' | 'yellow' | 'orange' | 'red' | 'pink'
 export type Fill = 'none' | 'light' | 'solid'
 export type Stroke = 'solid' | 'dashed' | 'dotted'
@@ -50,6 +50,7 @@ export interface Shape {
   icon?: string
   /** 'mono' sets the text in a monospace font (code, payloads). Default: the hand-drawn font. */
   font?: 'mono'
+  src?: string
   /** Arrows. */
   from?: End
   to?: End
@@ -129,6 +130,26 @@ export function getShape(board: Board, id: string): Shape | undefined {
 export function childrenOf(board: Board, frameId: string): Shape[] {
   return board.shapes.filter((s) => s.parent === frameId)
 }
+
+export function ancestors(board: Board, shape: Shape | undefined): Shape[] {
+  const parent = shape?.parent ? getShape(board, shape.parent) : undefined
+  return parent ? [parent, ...ancestors(board, parent)] : []
+}
+
+const ASSET = /^[0-9a-f]{16}-(\d+)x(\d+)\.(png|jpg)$/
+
+export function imageSize(src: string | undefined): { w: number; h: number } | undefined {
+  const m = src?.match(ASSET)
+  return m ? { w: Number(m[1]), h: Number(m[2]) } : undefined
+}
+
+export function imageFit(src: string, w?: number, h?: number): { w: number; h: number } {
+  const n = imageSize(src) ?? { w: 400, h: 300 }
+  const k = w && h ? Math.min(w / n.w, h / n.h) : w ? w / n.w : h ? h / n.h : Math.min(1, 960 / n.w, 720 / n.h)
+  return { w: Math.round(n.w * k), h: Math.round(n.h * k) }
+}
+
+export const imageScale = (image: Shape) => image.w / (imageSize(image.src)?.w ?? image.w)
 
 /** Shapes that take up space: everything except arrows, frames and pen strokes. */
 export function isSolid(shape: Shape): boolean {

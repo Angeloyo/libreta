@@ -4,7 +4,7 @@
 import ELK, { type ElkExtendedEdge, type ElkNode } from 'elkjs/lib/elk.bundled.js'
 import { center, union } from './geometry.ts'
 import { defaultAnchor, descendants, placeBeside, placeInFreeSpot, type Side } from './layout.ts'
-import { getShape, type Board, type Rect, type Shape, type Size } from './model.ts'
+import { getShape, imageFit, type Board, type Rect, type Shape, type Size } from './model.ts'
 import type { ConnectOp, CreateOp, Op } from './ops.ts'
 import { autoSize, contentTop, fontSizeOf, FRAME_PAD, framePad, textWidth } from './text.ts'
 
@@ -29,7 +29,7 @@ const SPACING = {
   loose: { node: 80, layer: 130 },
 }
 
-const PLACEMENT_KEYS = ['at', 'right_of', 'left_of', 'above', 'below', 'near', 'after', 'before'] as const
+const PLACEMENT_KEYS = ['at', 'rect', 'right_of', 'left_of', 'above', 'below', 'near', 'after', 'before'] as const
 
 export async function layoutDiagram(board: Board, input: Op[], opts: DiagramOptions = {}): Promise<{ ops: Op[]; errors: string[]; notes: string[] }> {
   const errors: string[] = []
@@ -57,6 +57,7 @@ export async function layoutDiagram(board: Board, input: Op[], opts: DiagramOpti
 
   // Measure every node the way apply() will size it.
   const sizeOf = (c: CreateOp) => {
+    if (c.kind === 'image') return imageFit(c.src ?? '', c.w, c.h)
     if (c.w && c.h) return { w: c.w, h: c.h }
     const probe = { kind: c.kind, text: c.text ?? '', size: c.size ?? 'm', ui: c.ui === 'none' ? undefined : c.ui, w: 0, h: 0 } as Shape
     return autoSize(probe)
@@ -149,9 +150,9 @@ export async function layoutDiagram(board: Board, input: Op[], opts: DiagramOpti
   for (const c of orderParentsFirst(creates)) {
     const r = pos.get(c.id!)!
     const at: [number, number] = [Math.round(origin.x + inset.x + r.x), Math.round(origin.y + inset.y + r.y)]
-    const size = c.kind === 'frame' ? { w: Math.round(r.w), h: Math.round(r.h) } : c.w && c.h ? { w: c.w, h: c.h } : {}
+    const size = c.kind === 'frame' || c.kind === 'image' ? { w: Math.round(r.w), h: Math.round(r.h) } : c.w && c.h ? { w: c.w, h: c.h } : {}
     const parent = c.in && c.in !== wrap?.id ? c.in : wrap?.id
-    const style = { text: c.text, color: c.color, fill: c.fill, stroke: c.stroke, size: c.size, ui: c.ui }
+    const style = { text: c.text, src: c.src, color: c.color, fill: c.fill, stroke: c.stroke, size: c.size, ui: c.ui }
     if (reused.has(c.id!)) {
       ops.push(stripUndefined({ op: 'update', id: c.id!, ...style, ...size }))
       ops.push(stripUndefined({ op: 'move', id: c.id!, in: parent ?? null, at }))

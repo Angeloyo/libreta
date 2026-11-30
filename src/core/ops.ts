@@ -45,15 +45,17 @@ const placement = {
   gap: z.number().optional(),
   align: z.enum(['start', 'center', 'end']).optional(),
   at: Point.optional(),
+  rect: z.tuple([z.number(), z.number(), z.number().positive(), z.number().positive()]).optional(),
 }
 
 const size = { w: z.number().positive().optional(), h: z.number().positive().optional() }
 
 export const CreateOp = z.strictObject({
   op: z.literal('create'),
-  kind: z.enum(['box', 'ellipse', 'diamond', 'text', 'sticky', 'frame', 'pen']),
+  kind: z.enum(['box', 'ellipse', 'diamond', 'text', 'sticky', 'frame', 'image', 'pen']),
   id: Id.optional(),
   text: z.string().optional(),
+  src: z.string().optional(),
   points: z.array(z.array(z.number())).optional(),
   group: z.boolean().optional(),
   ui: Ui.optional(),
@@ -81,6 +83,7 @@ export const UpdateOp = z.strictObject({
   /** Frames: shrink (or grow) to hug their children. */
   fit: z.boolean().optional(),
   text: z.string().optional(),
+  src: z.string().optional(),
   from: EndRef.optional(),
   to: EndRef.optional(),
   heads: z.enum(['end', 'both', 'none']).optional(),

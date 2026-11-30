@@ -192,6 +192,13 @@ export function reportPresence(patch: { view?: Rect; selection?: string[] }): vo
 export const toHash = (path: string) => '#/' + path.split('/').map(encodeURIComponent).join('/')
 export const fromHash = (hash: string) => decodeURIComponent(hash.replace(/^#\/?/, '')) || undefined
 
+export async function uploadImage(file: Blob): Promise<string | undefined> {
+  const res = await fetch('/api/assets', { method: 'POST', body: file })
+  const text = await res.text()
+  if (res.ok) return text
+  set({ errors: [text] })
+}
+
 export async function libraryAction(action: string, body: { path?: string; to?: string }): Promise<string> {
   const res = await fetch('/api/library', { method: 'POST', body: JSON.stringify({ action, ...body }) })
   const text = await res.text()

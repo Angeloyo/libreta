@@ -17,7 +17,7 @@ import { parseOps, type Op } from './ops.ts'
 import { didYouMean } from './suggest.ts'
 import { CONTROL_NAMES } from './ui.ts'
 
-const KINDS = ['box', 'ellipse', 'diamond', 'text', 'sticky', 'frame']
+const KINDS = ['box', 'ellipse', 'diamond', 'text', 'sticky', 'frame', 'image']
 // Shorthands: `group` is an invisible frame, `screen` a device frame, the controls are boxes.
 const SPECIAL = ['group', 'screen', ...CONTROL_NAMES]
 const COMMANDS = [...KINDS, ...SPECIAL, 'table', 'connect', 'update', 'move', 'delete']
@@ -25,7 +25,7 @@ const COLORS = ['black', 'grey', 'blue', 'violet', 'green', 'yellow', 'orange', 
 const STROKES = ['solid', 'dashed', 'dotted']
 const LINKS: Record<string, string> = { '->': 'end', '<->': 'both', '--': 'none' }
 const KEYS = [
-  'in', 'after', 'before', 'right-of', 'left-of', 'above', 'below', 'near', 'gap', 'align', 'at', 'by',
+  'in', 'after', 'before', 'right-of', 'left-of', 'above', 'below', 'near', 'gap', 'align', 'at', 'rect', 'by', 'src',
   'w', 'h', 'text', 'color', 'fill', 'stroke', 'size', 'layout', 'spacing', 'cols', 'heads', 'from', 'to', 'route',
   'device', 'url', 'ui', 'icon', 'font',
 ]
@@ -35,8 +35,8 @@ const TOKEN = /"(?:[^"\\]|\\.)*"|\([^)]*\)|[^\s=]+=(?:"(?:[^"\\]|\\.)*"|\([^)]*\
 
 function value(raw: string): unknown {
   if (raw.startsWith('"')) return JSON.parse(raw)
-  const nums = raw.replace(/[()]/g, '').split(',')
-  if (nums.length === 2 && nums.every((n) => n.trim() !== '' && !isNaN(Number(n)))) return nums.map(Number)
+  const nums = raw.startsWith('(') ? raw.slice(1, -1).trim().split(/\s*,\s*|\s+|x/) : raw.split(',')
+  if ((nums.length === 2 || nums.length === 4) && nums.every((n) => n.trim() !== '' && !isNaN(Number(n)))) return nums.map(Number)
   if (raw !== '' && !isNaN(Number(raw))) return Number(raw)
   return raw
 }
@@ -135,7 +135,7 @@ function parseLine(tokens: string[]): Record<string, unknown>[] {
     const token = args[i]
     if (IGNORED.includes(token)) continue
     if (token.startsWith('"')) {
-      op.text = JSON.parse(token)
+      op[op.kind === 'image' ? 'src' : 'text'] = JSON.parse(token)
       continue
     }
     const geo = geometry(token)
@@ -156,14 +156,14 @@ function parseLine(tokens: string[]): Record<string, unknown>[] {
       const val = token.slice(at + 1)
       if (!KEYS.includes(key)) throw new Error(`unknown key "${key}"${didYouMean(key, KEYS)}`)
       op[key.replace('-', '_')] = key === 'in' && val === 'none' ? null : value(val)
-    } else if (op.op === 'create' && op.id === undefined && op.text === undefined && /^[A-Za-z][\w-]*$/.test(token)) {
+    } else if (op.op === 'create' && op.id === undefined && op.text === undefined && op.src === undefined && /^[A-Za-z][\w-]*$/.test(token)) {
       op.id = token
     } else {
       throw new Error(`don't know what "${token}" means here`)
     }
   }
   // Values like text=42 or in=7 arrive as numbers; ids and text are always strings.
-  for (const key of ['text', 'in', 'after', 'before', 'right_of', 'left_of', 'above', 'below', 'near']) {
+  for (const key of ['text', 'src', 'in', 'after', 'before', 'right_of', 'left_of', 'above', 'below', 'near']) {
     if (typeof op[key] === 'number') op[key] = String(op[key])
   }
   return [op]

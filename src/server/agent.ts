@@ -16,6 +16,7 @@ import { humanChangesSince, humanLines, problemLines, readView, summarize, type 
 import { activeBoard, allRooms, applyToRoom, getRoom, markSeen, revertInRoom, seenBy, type Room } from './rooms.ts'
 import { UserError } from './errors.ts'
 import { findBoard } from './library.ts'
+import { ASSETS, storeImages } from './assets.ts'
 import { renderPng, writePng } from './png.ts'
 
 /**
@@ -86,6 +87,7 @@ export function read(room: Room, q: URLSearchParams): string {
     presence: room.clients.size ? (room.presence ?? {}) : undefined,
     problems,
     humanSince: seen === undefined ? undefined : { rev: seen, lines: humanChangesSince(room.board, seen) },
+    assets: ASSETS,
   })
   markSeen(room, agent)
   room.seenSelection.set(agent, room.presence?.selection ?? [])
@@ -114,8 +116,14 @@ interface Parsed {
   where?: (i: number) => string
 }
 
+function parseBody(body: string, cwd: string | null): Parsed {
+  const parsed = parseOpsBody(body)
+  if (!parsed.errors.length) parsed.errors.push(...storeImages(parsed.ops, cwd ?? process.cwd(), parsed.where))
+  return parsed
+}
+
 /** Ops from the request body: the line format, or JSON ({ops: [...]} or a bare array). */
-function parseBody(body: string): Parsed {
+function parseOpsBody(body: string): Parsed {
   const trimmed = body.trim()
   if (!trimmed) return { ops: [], errors: ["no ops — pipe them in, e.g. libreta apply <<'EOF' ... EOF"] }
   if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) {
@@ -159,7 +167,7 @@ function applyText(room: Room, agent: string, result: ApplyResult, dry: boolean)
 
 export function applyOps(room: Room, q: URLSearchParams, body: string): string {
   const agent = q.get('agent') ?? 'agent'
-  const parsed = parseBody(body)
+  const parsed = parseBody(body, q.get('cwd'))
   if (parsed.errors.length) throw failed(parsed.errors)
   const dry = q.get('dry') === '1'
   const ctx = {
@@ -176,7 +184,7 @@ export function applyOps(room: Room, q: URLSearchParams, body: string): string {
 
 export async function diagram(room: Room, q: URLSearchParams, body: string): Promise<string> {
   const agent = q.get('agent') ?? 'agent'
-  const parsed = parseBody(body)
+  const parsed = parseBody(body, q.get('cwd'))
   if (parsed.errors.length) throw failed(parsed.errors)
   const frameId = q.get('frame')
   const side = (['below', 'right', 'left', 'above'] as const).find((k) => q.get(k))

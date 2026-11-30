@@ -3,7 +3,7 @@
 
 import { routeArrow } from './arrows.ts'
 import { contains, inflate, intersects, pathHitsRect } from './geometry.ts'
-import { isSolid, type Board, type Rect, type Shape } from './model.ts'
+import { ancestors, getShape, isSolid, type Board, type Rect, type Shape } from './model.ts'
 import { missingGlyphs, shapeText, textArea } from './text.ts'
 
 export interface Problem {
@@ -61,7 +61,10 @@ export function lint(board: Board): Problem[] {
   // Arrows that cut through shapes, and labels sitting on shapes or on each other.
   const labels: { id: string; rect: Rect }[] = []
   for (const arrow of board.shapes.filter((s) => s.kind === 'arrow')) {
-    const ends = new Set([endId(arrow.from), endId(arrow.to)])
+    const ends = new Set([arrow.from, arrow.to].flatMap((e) => {
+      const s = getShape(board, endId(e) ?? '')
+      return s ? [s.id, ...ancestors(board, s).map((p) => p.id)] : []
+    }))
     const route = routeArrow(board, arrow)
     if (route.label) {
       const clash = labels.find((l) => intersects(l.rect, route.label!, 2))

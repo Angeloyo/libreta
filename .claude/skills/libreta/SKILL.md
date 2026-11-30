@@ -65,8 +65,8 @@ delete note
 EOF
 ```
 
-- **Shapes:** `box`, `ellipse`, `diamond`, `text`, `sticky`, `frame`, plus `group`, `screen` and
-  the UI controls below. Then an id (short words like `api`, `db-2`; reuse them later), then the
+- **Shapes:** `box`, `ellipse`, `diamond`, `text`, `sticky`, `frame`, `image`, plus `group`, `screen`
+  and the UI controls below. Then an id (short words like `api`, `db-2`; reuse them later), then the
   text in quotes.
 - **Arrows:** `a -> b "label"`. Use `<->` for both ends, `--` for no heads. `connect <id> a -> b`
   names the arrow. Arrows stick to their shapes, so moving a shape takes its arrows along. They
@@ -101,6 +101,16 @@ EOF
   fit (best for paragraphs: `text note "…" w=360`). Give both to fix the size. `"\n"` in text
   starts a new line. The font has no emoji or circled digits (①); `problems:` flags characters it
   can't draw.
+- **Images:** `image shot "/path/to/screen.png"` puts a real picture on the board (PNG, JPEG or
+  WebP; a relative path is read from where you run `libreta`). It keeps its proportions: give `w=`
+  or `h=` and the other follows, or neither and it fits in 960x720. `libreta read` prints the stored
+  copy (`~/Libreta/.assets/<hash>-1440x900.png`, its pixel size in the name); open that file to see
+  it full size. `update shot src="/path/after.png"` swaps the picture and keeps what's on it.
+- **On an image:** `in=<image> rect=(x,y wxh)` puts a shape over the picture, measured in the
+  picture's own pixels from its top-left corner, so a box stays on the same button however big the
+  image is drawn. Shapes on an image move, scale and get deleted with it, arrows reach them across
+  it, and `problems:` doesn't count them as overlapping it. A `box` has no fill, so
+  `box hl "" in=shot rect=(320,600 800x60) red size=l` outlines that area and leaves it visible.
 - **Changing things:** `update <id> key=value…`, `move <id> <placement>`, `delete <id> [id…]`.
 - **Tables, rarely:** only when the exact rows are the point (the two example rows a migration
   produces), at most about 4 rows. Never for a comparison, a list of steps, or anything you could
@@ -191,6 +201,27 @@ Mix forms on one board: a screen sketch next to the flow it triggers beats eithe
   text r1-t "order.created → POST /hooks/orders" in=r1
   pill r1-s "200 OK" green icon=circle-check in=r1
   ```
+- **Screenshots: put the real screenshot on the board and mark it up.** To explain a change to
+  something that exists (this line goes away, the button moves here), show the actual screen
+  rather than a sketch of it. Outline the part that changes with a red box on the image, put the
+  explanation in a note beside the image, and draw an arrow from the note to the box. Over a
+  picture an arrow gets a light edge so it reads on any background; red ones stand out most.
+  ```
+  text t "When the call ends, the caption line goes away" size=l
+  image call "/tmp/call-screen.png" w=720 below=t align=start
+  box gone "" in=call rect=(320,600 800x60) red size=l
+  text why "Captions stop with the call, so this line is hidden" w=240 right-of=call gap=80
+  why -> gone red
+  ```
+  Measure `rect=` in the file's pixels: its size is in the stored name (`…-1440x900.png`). If you
+  looked at a scaled-down copy (a 2880x1800 retina screenshot usually is), scale your numbers up
+  to the file's size. Then `libreta look --scope <image>` to check each box sits on what you mean.
+  Mark only what changes, in one color. For several spots, number them: `pill n1 "1" red
+  fill=solid right-of=gone gap=10` sits on the image beside its box (a shape placed beside one on
+  an image goes on that image too); explain the numbers in the note. For a before and
+  after, put two screenshots of the same size side by side, each in a frame titled "Before" and
+  "After". The human can paste or drop screenshots onto the board too: they arrive as
+  `+ image h3 …`.
 - **How something works:** a `libreta diagram` (below).
 - **A sequence or timeline:** a `layout=row` frame of steps joined by arrows, with ellipses for
   where it starts and ends. Put the time or cost in the labels ("TLS 60 ms").

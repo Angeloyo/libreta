@@ -4,7 +4,7 @@
 import rough from 'roughjs'
 import { getStroke } from 'perfect-freehand'
 import { routeArrow } from './arrows.ts'
-import { inflate, union, type Point } from './geometry.ts'
+import { inflate, pathHitsRect, union, type Point } from './geometry.ts'
 import { COLORS, type Board, type Rect, type Shape } from './model.ts'
 import { iconSvg } from './icons.ts'
 import { baseline, FONT_FAMILY, FONT_FAMILY_MONO, ICON_GAP, iconSize, LINE_HEIGHT, layoutText, shapeText, textArea, titleBand, type TextBlock } from './text.ts'
@@ -67,15 +67,21 @@ function arrowSvg(board: Board, s: Shape): string {
   const { points, label } = routeArrow(board, s)
   const opts = { ...roughOptions(s), disableMultiStroke: true, fill: undefined }
   const dash = DASH[s.stroke]
-  let out = roughSvg(gen.linearPath(points, opts), dash)
-  const head = (tip: Point, from: Point) => {
+  const len = s.size === 'l' || s.size === 'xl' ? 16 : 12
+  const wings = (tip: Point, from: Point): Point[] => {
     const angle = Math.atan2(tip[1] - from[1], tip[0] - from[0])
-    const len = s.size === 'l' || s.size === 'xl' ? 16 : 12
     const wing = (a: number): Point => [tip[0] - len * Math.cos(angle + a), tip[1] - len * Math.sin(angle + a)]
-    return roughSvg(gen.linearPath([wing(0.45), tip, wing(-0.45)], opts))
+    return [wing(0.45), tip, wing(-0.45)]
   }
-  if (s.heads !== 'none') out += head(points[points.length - 1], points[points.length - 2])
-  if (s.heads === 'both') out += head(points[0], points[1])
+  const heads = [
+    ...(s.heads !== 'none' ? [wings(points[points.length - 1], points[points.length - 2])] : []),
+    ...(s.heads === 'both' ? [wings(points[0], points[1])] : []),
+  ]
+  const overPicture = board.shapes.some((o) => o.kind === 'image' && pathHitsRect(points, o))
+  const halo = (line: Point[]) => `<polyline points="${line.map((p) => p.map(n).join(',')).join(' ')}" fill="none" stroke="${BACKGROUND}" stroke-opacity="0.85" stroke-width="${opts.strokeWidth + 5}" stroke-linecap="round" stroke-linejoin="round"/>`
+  let out = overPicture ? [points, ...heads].map(halo).join('') : ''
+  out += roughSvg(gen.linearPath(points, opts), dash)
+  for (const head of heads) out += roughSvg(gen.linearPath(head, opts))
   if (label) {
     out += `<rect x="${n(label.x)}" y="${n(label.y)}" width="${n(label.w)}" height="${n(label.h)}" rx="4" fill="${BACKGROUND}" fill-opacity="0.9"/>`
     out += textSvg(shapeText(s), label, COLORS[s.color].stroke)
@@ -168,7 +174,9 @@ function tableSvg(board: Board, s: Shape): string {
 const inTable = (board: Board, s: Shape) => !!s.parent && board.shapes.find((p) => p.id === s.parent)?.layout === 'table'
 
 /** One shape as an SVG group. */
-export function renderShape(board: Board, s: Shape): string {
+export const assetUrl = (src: string) => `/api/assets/${src}`
+
+export function renderShape(board: Board, s: Shape, href = assetUrl): string {
   const color = COLORS[s.color]
   const dash = DASH[s.stroke]
   let body = ''
@@ -194,6 +202,10 @@ export function renderShape(board: Board, s: Shape): string {
     body = `<rect x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" rx="12" fill="${color.light}" fill-opacity="0.55" stroke="${color.stroke}" stroke-opacity="0.45" stroke-width="1.2"${dashAttr}/>`
   } else if (s.kind === 'arrow') body = arrowSvg(board, s)
   else if (s.kind === 'pen') body = penSvg(s)
+  else if (s.kind === 'image') {
+    const box = `x="${n(s.x)}" y="${n(s.y)}" width="${n(s.w)}" height="${n(s.h)}"`
+    body = `<rect ${box} fill="${COLORS.grey.light}"/><image ${box} href="${esc(href(s.src!))}" preserveAspectRatio="none"/><rect ${box} fill="none" stroke="${COLORS.grey.solid}"/>`
+  }
 
   if ((s.text || s.icon) && s.kind !== 'arrow') {
     const label = s.kind === 'sticky' || s.ui === 'toggle' || s.ui === 'checkbox' // dark text; the color is the note's or the switch's
@@ -226,7 +238,7 @@ export function drawOrder(board: Board): Shape[] {
     for (let p = s.parent; p; p = board.shapes.find((x) => x.id === p)?.parent) d++
     return d
   }
-  const rank = (s: Shape) => (s.kind === 'frame' ? depth(s) : s.kind === 'pen' ? 100 : s.kind === 'arrow' ? 101 : 50)
+  const rank = (s: Shape) => (s.kind === 'frame' || s.kind === 'image' ? depth(s) : s.kind === 'pen' ? 100 : s.kind === 'arrow' ? 101 : 50)
   return board.shapes.map((s, i) => ({ s, i })).sort((a, b) => rank(a.s) - rank(b.s) || a.i - b.i).map((x) => x.s)
 }
 
@@ -251,12 +263,13 @@ export interface RenderOptions {
   badges?: boolean
   /** Outline these shapes in red (e.g. the ones with problems). */
   highlight?: Set<string>
+  href?: (src: string) => string
 }
 
 export function renderBoard(board: Board, opts: RenderOptions = {}): string {
   const shapes = drawOrder(board)
   const b = opts.bounds ?? inflate(boardBounds({ ...board, shapes }) ?? { x: 0, y: 0, w: 400, h: 300 }, 40)
-  let body = shapes.map((s) => renderShape(board, s)).join('')
+  let body = shapes.map((s) => renderShape(board, s, opts.href)).join('')
   for (const s of shapes) {
     if (opts.highlight?.has(s.id) && s.kind !== 'arrow') {
       const r = inflate(s, 6)

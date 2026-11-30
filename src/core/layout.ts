@@ -25,6 +25,17 @@ export function moveTo(board: Board, shape: Shape, x: number, y: number): void {
   }
 }
 
+export function resizeImage(board: Board, image: Shape, w: number, h: number): void {
+  const k = image.w ? w / image.w : 1
+  for (const s of descendants(board, image.id)) {
+    s.x = image.x + (s.x - image.x) * k
+    s.y = image.y + (s.y - image.y) * k
+    if (!s.auto) [s.w, s.h] = [s.w * k, s.h * k]
+    if (s.points) s.points = s.points.map(([x, y, p]) => [x * k, y * k, p])
+  }
+  ;[image.w, image.h] = [w, h]
+}
+
 export function descendants(board: Board, id: string): Shape[] {
   const out: Shape[] = []
   for (const child of childrenOf(board, id)) out.push(child, ...descendants(board, child.id))

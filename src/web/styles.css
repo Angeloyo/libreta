@@ -73,6 +73,10 @@
   filter: invert(93%) hue-rotate(180deg);
 }
 
+:root[data-theme='dark'] .canvas svg image {
+  filter: url(#uninvert);
+}
+
 * {
   box-sizing: border-box;
 }

@@ -2,7 +2,7 @@
 // of what changed. Defaults (black, no fill, solid, size m) are left out to keep it short.
 
 import { round10, type Point } from './geometry.ts'
-import { childrenOf, getShape, type Board, type Change, type Changeset, type End, type Rect, type Shape } from './model.ts'
+import { childrenOf, getShape, imageScale, type Board, type Change, type Changeset, type End, type Rect, type Shape } from './model.ts'
 import { penMeaning } from './ink.ts'
 import type { Problem } from './lint.ts'
 import { CONTROLS } from './ui.ts'
@@ -40,13 +40,17 @@ export function kindName(s: Shape): string {
  * One line describing a shape, e.g. `box api "API Gateway" (560,140 240x80) blue`.
  * With the board, pen strokes say what they mark ("circles web"). Defaults are left out.
  */
-export function describe(s: Shape, opts: { detail?: Detail; withParent?: boolean; board?: Board } = {}): string {
+export function describe(s: Shape, opts: { detail?: Detail; withParent?: boolean; board?: Board; assets?: string } = {}): string {
   const detail = opts.detail ?? 'normal'
   const control = s.ui ? CONTROLS[s.ui] : undefined
+  const image = s.parent && opts.board ? getShape(opts.board, s.parent) : undefined
+  const onImage = image?.kind === 'image'
   const parts: string[] =
     s.kind === 'arrow' ? [s.id, arrowLink(s)] : [kindName(s), s.id]
   if (s.text) parts.push(q(s.text))
-  if (s.kind !== 'arrow' && detail !== 'outline') parts.push(box(s))
+  if (s.src) parts.push(q(opts.assets ? `${opts.assets}/${s.src}` : s.src))
+  if (onImage) parts.push(`in=${image.id}`)
+  if (s.kind !== 'arrow' && detail !== 'outline') parts.push(onImage ? `rect=${pixels(s, image)}` : box(s))
   if (s.color !== (control?.color ?? DEFAULT_COLOR[s.kind] ?? 'black')) parts.push(s.color)
   if (s.ui === 'toggle' || s.ui === 'checkbox') {
     if (s.fill === 'solid') parts.push('on')
@@ -68,10 +72,16 @@ export function describe(s: Shape, opts: { detail?: Detail; withParent?: boolean
     if (meaning) parts.push(meaning)
     if (detail === 'full') parts.push(`${s.points?.length ?? 0} points`)
   }
-  if (opts.withParent && s.parent) parts.push(`in ${s.parent}`)
+  if (opts.withParent && s.parent && !onImage) parts.push(`in ${s.parent}`)
   if (s.by === 'human') parts.push('by=human')
   if (s.pinned) parts.push('pinned')
   return parts.join(' ')
+}
+
+function pixels(s: Shape, image: Shape): string {
+  const k = imageScale(image)
+  const [x, y, w, h] = [s.x - image.x, s.y - image.y, s.w, s.h].map((v) => Math.round(v / k))
+  return `(${x},${y} ${w}x${h})`
 }
 
 export interface ReadOptions {
@@ -84,6 +94,7 @@ export interface ReadOptions {
   problems?: Problem[]
   /** Changes the human made that the agent hasn't seen yet. */
   humanSince?: { rev: number; lines: string[] }
+  assets?: string
 }
 
 export function readView(board: Board, opts: ReadOptions = {}): string {
@@ -100,14 +111,14 @@ export function readView(board: Board, opts: ReadOptions = {}): string {
 
   const walk = (parent: string | undefined, indent: string) => {
     for (const s of shapes.filter((s) => s.parent === parent)) {
-      const hasVisibleChild = s.kind === 'frame' && childrenOf(board, s.id).some((c) => visible(c))
+      const hasVisibleChild = childrenOf(board, s.id).some((c) => visible(c))
       if (!visible(s) && !hasVisibleChild) {
-        if (s.kind === 'frame') walk(s.id, indent + '  ') // a frame further down may be in scope
+        walk(s.id, indent + '  ') // a frame further down may be in scope
         continue
       }
-      lines.push(indent + describe(s, { detail, board }))
+      lines.push(indent + describe(s, { detail, board, assets: opts.assets }))
       if (s.layout === 'table' && detail !== 'full') lines.push(...tableLines(board, s, indent + '  '))
-      else if (s.kind === 'frame') walk(s.id, indent + '  ')
+      else walk(s.id, indent + '  ')
     }
   }
   walk(undefined, '')
@@ -209,7 +220,7 @@ function describeUpdate(c: Change, board: Board): string | undefined {
     const to = size(a.w ?? now?.w, a.h ?? now?.h)
     if (from !== to) parts.push(`resized ${from} → ${to}`)
   }
-  for (const k of ['color', 'fill', 'stroke', 'size', 'layout', 'spacing', 'cols', 'heads', 'route', 'device', 'url', 'ui', 'icon', 'font']) {
+  for (const k of ['color', 'fill', 'stroke', 'size', 'layout', 'spacing', 'cols', 'heads', 'route', 'device', 'url', 'ui', 'icon', 'font', 'src']) {
     if (changed(k)) parts.push(`${k} ${b[k] ?? 'default'} → ${a[k] ?? 'default'}`)
   }
   if ((changed('from') || changed('to')) && now) parts.push(`now ${arrowLink(now)}`)

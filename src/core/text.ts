@@ -111,6 +111,7 @@ const SPEC: Record<string, { pad: number; minW: number; minH: number; maxLine: n
   text: { pad: 0, minW: 10, minH: 10, maxLine: 24 },
   sticky: { pad: 16, minW: 200, minH: 200, maxLine: 8.4 },
   frame: { pad: 0, minW: 0, minH: 0, maxLine: 40 },
+  image: { pad: 0, minW: 0, minH: 0, maxLine: 0 },
   arrow: { pad: 4, minW: 0, minH: 0, maxLine: 14 },
   pen: { pad: 0, minW: 0, minH: 0, maxLine: 0 },
 }

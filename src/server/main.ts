@@ -7,6 +7,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { extname, join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { applyOps, changes, diagram, guide, history, look, read, roomFor, undo, wait } from './agent.ts'
+import { sendAsset, storeImage } from './assets.ts'
 import { UserError } from './errors.ts'
 import { cleanPath, createBoard, createFolder, findBoard, HOME, moveEntry, trashEntry, tree, treeText } from './library.ts'
 import { closeRoom, flushAll, renameRoom } from './rooms.ts'
@@ -27,14 +28,16 @@ const TYPES: Record<string, string> = {
   '.json': 'application/json',
 }
 
-function readBody(req: IncomingMessage): Promise<string> {
+function readBytes(req: IncomingMessage): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
     req.on('data', (c: Buffer) => chunks.push(c))
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+    req.on('end', () => resolve(Buffer.concat(chunks)))
     req.on('error', reject)
   })
 }
+
+const readBody = async (req: IncomingMessage) => (await readBytes(req)).toString('utf8')
 
 const boardUrl = (path: string) => `${WEB_URL}/#/${path.split('/').map(encodeURIComponent).join('/')}`
 
@@ -82,6 +85,7 @@ async function api(req: IncomingMessage, url: URL, res: ServerResponse): Promise
     const body = JSON.parse((await readBody(req)) || '{}')
     return library(body.action, body)
   }
+  if (route === 'POST /api/assets') return storeImage(await readBytes(req))
   if (route === 'POST /api/open') return open(roomFor(q.get('board')).path)
   if (route === 'GET /api/read') return read(roomFor(q.get('board')), q)
   if (route === 'GET /api/changes') return changes(roomFor(q.get('board')), q)
@@ -114,6 +118,7 @@ function serveStatic(url: URL, res: ServerResponse): void {
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', `http://${req.headers.host}`)
   if (!url.pathname.startsWith('/api/')) return serveStatic(url, res)
+  if (req.method === 'GET' && url.pathname.startsWith('/api/assets/')) return sendAsset(url.pathname.slice('/api/assets/'.length), res)
   try {
     const out = await api(req, url, res)
     if (out === null) return void res.writeHead(204).end()

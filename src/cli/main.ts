@@ -159,12 +159,12 @@ async function main(): Promise<void> {
     case 'read':
       return call('GET', '/api/read', { board, agent, scope: opt.scope, detail: opt.detail })
     case 'apply':
-      return call('POST', '/api/apply', { board, agent, label: opt.label, dry: opt['dry-run'] ? '1' : undefined }, await stdin())
+      return call('POST', '/api/apply', { board, agent, label: opt.label, dry: opt['dry-run'] ? '1' : undefined, cwd: process.cwd() }, await stdin())
     case 'diagram':
       return call('POST', '/api/diagram', {
         board, agent, label: opt.label, direction: opt.direction, frame: opt.frame, title: opt.title, size: opt.size,
         below: opt.below, right: opt.right, left: opt.left, above: opt.above, gap: opt.gap, spacing: opt.spacing,
-        dry: opt['dry-run'] ? '1' : undefined,
+        dry: opt['dry-run'] ? '1' : undefined, cwd: process.cwd(),
       }, await stdin())
     case 'look':
       return call('GET', '/api/look', { board, agent, scope: opt.scope, badges: opt['no-badges'] ? '0' : undefined })

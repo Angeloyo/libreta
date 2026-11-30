@@ -30,6 +30,8 @@ export class CanvasView {
     this.shapesLayer = document.createElementNS(SVG, 'g')
     this.overlay = document.createElementNS(SVG, 'g')
     this.world.append(this.shapesLayer, this.overlay)
+    this.svg.innerHTML =
+      '<defs><filter id="uninvert" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="0.6674 -1.6628 -0.1674 0 1.0814 -0.4953 -0.5 -0.1674 0 1.0814 -0.4953 -1.6628 0.9953 0 1.0814 0 0 0 1 0"/></filter></defs>'
     this.svg.append(this.world)
     root.append(this.svg)
     this.listen(root, 'wheel', (e) => this.wheel(e as WheelEvent), { passive: false })

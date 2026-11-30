@@ -3,12 +3,12 @@
 
 import { routeArrow } from '../../core/arrows.ts'
 import { center, inflate, type Point } from '../../core/geometry.ts'
-import { descendants, moveTo } from '../../core/layout.ts'
-import { childrenOf, getShape, nextId, type Board, type Kind, type Rect, type Shape } from '../../core/model.ts'
+import { descendants, moveTo, placeInFreeSpot, resizeImage } from '../../core/layout.ts'
+import { childrenOf, getShape, imageFit, nextId, type Board, type Kind, type Rect, type Shape } from '../../core/model.ts'
 import type { Op } from '../../core/ops.ts'
 import { FONT_FAMILY, fontSizeOf, LINE_HEIGHT, textArea, textWidth } from '../../core/text.ts'
-import { frameAt, shapeAt, shapesIn } from './hit.ts'
-import { redo, undo } from '../store.ts'
+import { containerAt, shapeAt, shapesIn } from './hit.ts'
+import { redo, undo, uploadImage } from '../store.ts'
 import type { CanvasView } from './view.ts'
 
 export type Tool = 'select' | 'hand' | 'box' | 'ellipse' | 'diamond' | 'arrow' | 'text' | 'sticky' | 'frame' | 'pen'
@@ -54,6 +54,9 @@ export class Editor {
     view.listen(root, 'dblclick', (e) => this.doubleClick(e as MouseEvent))
     view.listen(window, 'keydown', (e) => this.key(e as KeyboardEvent, true))
     view.listen(window, 'keyup', (e) => this.key(e as KeyboardEvent, false))
+    view.listen(window, 'paste', (e) => this.paste(e as ClipboardEvent))
+    view.listen(root, 'dragover', (e) => e.preventDefault())
+    view.listen(root, 'drop', (e) => this.drop(e as DragEvent))
     view.onCameraChanged.push(() => this.drawOverlay())
   }
 
@@ -183,7 +186,11 @@ export class Editor {
     } else if (g.type === 'resize') {
       this.preview = structuredClone(this.board()!)
       const s = getShape(this.preview, g.id)!
-      Object.assign(s, resized(g.orig, g.corner, p), { auto: undefined })
+      const r = resized(g.orig, g.corner, p, s.kind === 'image')
+      if (s.kind === 'image') {
+        resizeImage(this.preview, s, r.w, r.h)
+        moveTo(this.preview, s, r.x, r.y)
+      } else Object.assign(s, r, { auto: undefined })
       this.view.setBoard(this.preview)
     } else if (g.type === 'pen') {
       g.points.push([p[0], p[1], e.pointerType === 'pen' ? e.pressure : 0.5])
@@ -208,7 +215,7 @@ export class Editor {
     } else if (g.type === 'resize' && preview) {
       const s = getShape(preview, g.id)!
       // Text re-wraps to the new width and keeps fitting its height; other shapes take both.
-      const size = s.kind === 'text' ? { w: Math.round(s.w) } : { w: Math.round(s.w), h: Math.round(s.h) }
+      const size = s.kind === 'text' || s.kind === 'image' ? { w: Math.round(s.w) } : { w: Math.round(s.w), h: Math.round(s.h) }
       this.edit([{ op: 'update', id: g.id, ...size }, { op: 'move', id: g.id, at: [Math.round(s.x), Math.round(s.y)] }], 'resize')
     } else if (g.type === 'marquee') {
       const ids = shapesIn(board, normalize(g.start, g.end)).map((s) => s.id)
@@ -261,8 +268,38 @@ export class Editor {
     if (!board || this.tool !== 'select' || this.readOnly) return
     const p = this.view.pointAt(e)
     const hit = shapeAt(board, p, this.tolerance())
-    if (hit && hit.kind !== 'pen') this.startEditing(hit.id)
+    if (hit && hit.kind !== 'pen' && hit.kind !== 'image') this.startEditing(hit.id)
     else if (!hit) this.startEditing(undefined, { at: [p[0], p[1] - 14] })
+  }
+
+  private paste(e: ClipboardEvent): void {
+    if (this.textarea || this.readOnly || (e.target as HTMLElement).closest?.('input, textarea')) return
+    const files = [...(e.clipboardData?.files ?? [])]
+    if (!files.some((f) => f.type.startsWith('image/'))) return
+    e.preventDefault()
+    this.addImages(files)
+  }
+
+  private drop(e: DragEvent): void {
+    e.preventDefault()
+    if (!this.readOnly) this.addImages([...(e.dataTransfer?.files ?? [])], this.view.pointAt(e))
+  }
+
+  private async addImages(files: File[], drop?: Point): Promise<void> {
+    for (const file of files.filter((f) => f.type.startsWith('image/'))) {
+      const src = await uploadImage(file)
+      const board = this.board()
+      if (!src || !board) return
+      const id = nextId(board, 'h')
+      const probe = { id, kind: 'image', x: 0, y: 0, ...imageFit(src) } as Shape
+      if (drop) moveTo(board, probe, drop[0] - probe.w / 2, drop[1] - probe.h / 2)
+      else placeInFreeSpot({ ...board, shapes: [...board.shapes, probe] }, probe, center(this.view.visible()))
+      const op: Op = { op: 'create', kind: 'image', id, src, at: [Math.round(probe.x), Math.round(probe.y)] }
+      if (drop) intoFrame(board, op, drop)
+      this.edit([op], 'create')
+      this.select([id])
+      if (drop) drop = [drop[0] + probe.w + 40, drop[1]]
+    }
   }
 
   // ---- Keyboard ----
@@ -294,7 +331,7 @@ export class Editor {
     else if (e.key === 'Escape') {
       this.select([])
       this.setTool('select')
-    } else if (e.key === 'Enter' && this.selection.length === 1) {
+    } else if (e.key === 'Enter' && this.selection.length === 1 && this.selectedShapes()[0]?.kind !== 'image') {
       e.preventDefault()
       this.startEditing(this.selection[0])
     } else if (mod && e.key === 'a') {
@@ -430,7 +467,7 @@ export class Editor {
 
 /** A new shape made inside a frame belongs to it. In a layout frame, the frame decides where. */
 function intoFrame(board: Board, op: Op, point: Point): void {
-  const frame = frameAt(board, point, new Set())
+  const frame = containerAt(board, point, new Set())
   if (!frame || op.op !== 'create') return
   op.in = frame.id
   if (frame.layout && frame.layout !== 'none') delete op.at
@@ -447,10 +484,13 @@ function corners(s: Rect): Record<Corner, Point> {
 }
 
 /** A rectangle with one corner dragged to `p` (the opposite corner stays put). */
-function resized(orig: Rect, corner: Corner, p: Point): Rect {
+function resized(orig: Rect, corner: Corner, p: Point, keepRatio = false): Rect {
   const fixed: Point = [corner.includes('w') ? orig.x + orig.w : orig.x, corner.includes('n') ? orig.y + orig.h : orig.y]
   const r = normalize(fixed, p)
-  return { ...r, w: Math.max(20, r.w), h: Math.max(20, r.h) }
+  if (!keepRatio) return { ...r, w: Math.max(20, r.w), h: Math.max(20, r.h) }
+  const k = Math.max(20 / orig.w, 20 / orig.h, r.w / orig.w, r.h / orig.h)
+  const [w, h] = [orig.w * k, orig.h * k]
+  return { x: p[0] < fixed[0] ? fixed[0] - w : fixed[0], y: p[1] < fixed[1] ? fixed[1] - h : fixed[1], w, h }
 }
 
 function labelArea(board: Board, arrow: Shape): Rect {
@@ -485,7 +525,7 @@ function dropOps(board: Board, preview: Board, ids: string[]): Op[] {
     const moved = getShape(preview, id)
     if (!moved || moved.kind === 'arrow') continue
     const skip = new Set([id, ...descendants(preview, id).map((s) => s.id)])
-    const target = frameAt(preview, center(moved), skip)
+    const target = containerAt(preview, center(moved), skip)
     const parent = target?.id
     const at: [number, number] = [Math.round(moved.x), Math.round(moved.y)]
     if (target?.layout && target.layout !== 'none') {
