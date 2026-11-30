@@ -4,7 +4,8 @@
 
 import { inflate, intersects, round10, union, type Point } from './geometry.ts'
 import { childrenOf, getShape, type Board, type Rect, type Shape } from './model.ts'
-import { contentTop, fontSizeOf, FRAME_PAD, layoutText, textWidth } from './text.ts'
+import { contentTop, fitHeight, fontSizeOf, framePad, layoutText, textWidth, titleBand } from './text.ts'
+import { DEVICES, stretches } from './ui.ts'
 
 export const GAP = 40 // default distance between neighbours
 const MARGIN = 30 // free space kept around a shape placed in an empty spot
@@ -22,6 +23,17 @@ export function moveTo(board: Board, shape: Shape, x: number, y: number): void {
     s.x += dx
     s.y += dy
   }
+}
+
+export function resizeImage(board: Board, image: Shape, w: number, h: number): void {
+  const k = image.w ? w / image.w : 1
+  for (const s of descendants(board, image.id)) {
+    s.x = image.x + (s.x - image.x) * k
+    s.y = image.y + (s.y - image.y) * k
+    if (!s.auto) [s.w, s.h] = [s.w * k, s.h * k]
+    if (s.points) s.points = s.points.map(([x, y, p]) => [x * k, y * k, p])
+  }
+  ;[image.w, image.h] = [w, h]
 }
 
 export function descendants(board: Board, id: string): Shape[] {
@@ -57,9 +69,24 @@ export function placeBeside(board: Board, shape: Shape, target: Rect, side: Side
     x = cross(target.x, target.w, shape.w)
   }
   moveTo(board, shape, round10(x), round10(y))
-  if (!slide) return
+  if (slide) slideFree(board, shape, side)
+}
+
+/** Moves `shape` further toward `side` until it overlaps nothing. */
+function slideFree(board: Board, shape: Shape, side: Side): void {
   const [dx, dy] = { right: [1, 0], left: [-1, 0], below: [0, 1], above: [0, -1] }[side]
   for (let i = 0; i < 500 && !isFree(board, shape, 10); i++) moveTo(board, shape, shape.x + dx * STEP, shape.y + dy * STEP)
+}
+
+/**
+ * Places `shape` by two shapes at once: across from one (`right-of`/`left-of` sets x) and above
+ * or below the other (sets y). E.g. below a title and right of a sidebar.
+ */
+export function placeCorner(board: Board, shape: Shape, across: Rect, acrossSide: 'right' | 'left', upDown: Rect, upDownSide: 'above' | 'below', gap = GAP): void {
+  const x = acrossSide === 'right' ? across.x + across.w + gap : across.x - gap - shape.w
+  const y = upDownSide === 'below' ? upDown.y + upDown.h + gap : upDown.y - gap - shape.h
+  moveTo(board, shape, round10(x), round10(y))
+  slideFree(board, shape, upDownSide)
 }
 
 /**
@@ -101,7 +128,7 @@ export function placeInFreeSpot(board: Board, shape: Shape, anchor: Point): void
 export function defaultAnchor(board: Board, shape: Shape): Point {
   if (shape.parent) {
     const frame = getShape(board, shape.parent)
-    if (frame) return [frame.x + FRAME_PAD + shape.w / 2, frame.y + contentTop(frame) + shape.h / 2]
+    if (frame) return [frame.x + framePad(frame) + shape.w / 2, frame.y + contentTop(frame) + shape.h / 2]
   }
   const content = union(board.shapes.filter((s) => !s.parent && s !== shape && s.kind !== 'arrow'))
   if (!content) return [shape.w / 2 + 100, shape.h / 2 + 100]
@@ -116,32 +143,42 @@ const titleWidth = (frame: Shape) => (frame.text ? textWidth(frame.text, fontSiz
 export function layoutFrame(board: Board, frame: Shape): void {
   const kids = childrenOf(board, frame.id).filter((s) => s.kind !== 'arrow' && s.kind !== 'pen')
   if (frame.layout === 'table') return layoutTable(board, frame, kids)
-  const gap = frame.spacing ?? GAP
-  const pad = FRAME_PAD
+  // Screens and groups hold UI: tighter, and read from the left. Frames center their children.
+  const gap = frame.spacing ?? (frame.device ? 16 : frame.group ? 12 : GAP)
+  const fromLeft = !!(frame.device || frame.group)
+  const pad = framePad(frame)
   const top = contentTop(frame)
   if (!kids.length) {
-    frame.w = Math.max(frame.w, titleWidth(frame), 200)
-    frame.h = Math.max(frame.h, top + pad)
+    if (frame.group) [frame.w, frame.h] = [0, 0]
+    else frame.w = Math.max(frame.w, titleWidth(frame), 200)
+    frame.h = frame.group ? 0 : Math.max(frame.h, top + pad, minHeight(frame))
     return
   }
   // Auto-sized boxes in a column share one width (rows: one height), which reads as a stack.
-  const boxes = kids.filter((k) => k.kind === 'box' && k.auto === 'size')
-  if (frame.layout === 'col' && boxes.length > 1) for (const b of boxes) b.w = Math.max(...boxes.map((k) => k.w))
+  const boxes = kids.filter((k) => k.kind === 'box' && k.auto === 'size' && !k.ui)
+  if (frame.layout === 'col' && boxes.length > 1 && !frame.device) for (const b of boxes) b.w = Math.max(...boxes.map((k) => k.w))
   if (frame.layout === 'row' && boxes.length > 1) for (const b of boxes) b.h = Math.max(...boxes.map((k) => k.h))
 
-  const maxW = Math.max(...kids.map((k) => k.w))
-  const maxH = Math.max(...kids.map((k) => k.h))
+  const fixed = kids.filter((k) => !(frame.layout === 'col' && stretches(k, frame)))
+  const maxW = Math.max(0, ...fixed.map((k) => k.w))
   let innerW = 0
   let innerH = 0
   if (frame.layout === 'col') {
-    innerW = Math.max(maxW, titleWidth(frame) - 2 * pad)
+    // A screen keeps its device's width; other frames are as wide as their widest child.
+    innerW = frame.device ? frame.w - 2 * pad : Math.max(maxW, titleWidth(frame) - 2 * pad)
+    for (const k of kids) {
+      if (!stretches(k, frame) || k.w === innerW) continue
+      k.w = innerW
+      k.h = fitHeight(k)
+    }
     let y = frame.y + top
     kids.forEach((k, i) => {
-      moveTo(board, k, frame.x + pad + (innerW - k.w) / 2, y)
+      moveTo(board, k, frame.x + pad + (fromLeft ? 0 : (innerW - k.w) / 2), y)
       y += k.h + Math.max(gap, labelRoom(board, k, kids[i + 1], 'col'))
     })
     innerH = y - gap - (frame.y + top)
   } else if (frame.layout === 'row') {
+    const maxH = Math.max(...kids.map((k) => k.h))
     let x = frame.x + pad
     kids.forEach((k, i) => {
       moveTo(board, k, x, frame.y + top + (maxH - k.h) / 2)
@@ -150,6 +187,7 @@ export function layoutFrame(board: Board, frame: Shape): void {
     innerW = Math.max(x - gap - (frame.x + pad), titleWidth(frame) - 2 * pad)
     innerH = maxH
   } else {
+    const maxH = Math.max(...kids.map((k) => k.h))
     const cols = frame.cols ?? Math.ceil(Math.sqrt(kids.length))
     kids.forEach((k, i) => {
       const col = i % cols
@@ -160,8 +198,13 @@ export function layoutFrame(board: Board, frame: Shape): void {
     innerW = Math.max(Math.min(cols, kids.length) * (maxW + gap) - gap, titleWidth(frame) - 2 * pad)
     innerH = rows * (maxH + gap) - gap
   }
-  frame.w = innerW + 2 * pad
-  frame.h = top + innerH + pad
+  if (!frame.device) frame.w = innerW + 2 * pad
+  frame.h = Math.max(top + innerH + pad, minHeight(frame))
+}
+
+/** A screen is at least as tall as its device (so a phone looks like a phone). */
+function minHeight(frame: Shape): number {
+  return frame.device ? titleBand(frame) + DEVICES[frame.device].minH : 0
 }
 
 const CELL_PAD_X = 32 // matches a box's text padding, so cell text wraps where the renderer wraps it
@@ -202,14 +245,15 @@ export function labelRoom(board: Board, a: Shape, b: Shape | undefined, axis: 'c
   return Math.ceil(room / 10) * 10
 }
 
-/** Makes a free-form frame hug its children exactly (the `fit` op). */
+/** Makes a free-form frame hug its children exactly (the `fit` op, and how groups always size). */
 export function hug(board: Board, frame: Shape): void {
   const content = union(childrenOf(board, frame.id).filter((s) => s.kind !== 'arrow'))
   if (!content) return
-  frame.x = content.x - FRAME_PAD
+  const pad = framePad(frame)
+  frame.x = content.x - pad
   frame.y = content.y - contentTop(frame)
-  frame.w = Math.max(content.w + 2 * FRAME_PAD, titleWidth(frame))
-  frame.h = content.h + contentTop(frame) + FRAME_PAD
+  frame.w = Math.max(content.w + 2 * pad, titleWidth(frame))
+  frame.h = Math.max(content.h + contentTop(frame) + pad, minHeight(frame))
 }
 
 /** Grows a free-form frame so its children fit inside it. Frames never shrink on their own. */
@@ -217,10 +261,11 @@ export function fitFrame(board: Board, frame: Shape): void {
   const kids = childrenOf(board, frame.id).filter((s) => s.kind !== 'arrow')
   const content = union(kids)
   if (!content) return
-  const x = Math.min(frame.x, content.x - FRAME_PAD)
+  const pad = framePad(frame)
+  const x = Math.min(frame.x, content.x - pad)
   const y = Math.min(frame.y, content.y - contentTop(frame))
-  const x2 = Math.max(frame.x + frame.w, content.x + content.w + FRAME_PAD, x + titleWidth(frame))
-  const y2 = Math.max(frame.y + frame.h, content.y + content.h + FRAME_PAD)
+  const x2 = Math.max(frame.x + frame.w, content.x + content.w + pad, x + titleWidth(frame))
+  const y2 = Math.max(frame.y + frame.h, content.y + content.h + pad)
   Object.assign(frame, { x, y, w: x2 - x, h: y2 - y })
 }
 
@@ -235,6 +280,7 @@ export function settle(board: Board): void {
   const frames = board.shapes.filter((s) => s.kind === 'frame').sort((a, b) => depth(board, b) - depth(board, a))
   for (const frame of frames) {
     if (frame.layout && frame.layout !== 'none') layoutFrame(board, frame)
+    else if (frame.group) hug(board, frame)
     else fitFrame(board, frame)
   }
 }

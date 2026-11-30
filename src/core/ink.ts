@@ -48,7 +48,7 @@ export function penMeaning(board: Board, pen: Shape): string | undefined {
     const circled = solids.filter((s) => inPolygon(center(s), pts))
     if (circled.length) return `circles ${circled.map((s) => s.id).join(', ')}`
   }
-  for (const s of solids) {
+  for (const s of [...solids].reverse()) {
     const over = pts.filter((p) => within(s, p)).length / pts.length
     if (over > 0.7) {
       if (reversals(pts) >= 3) return `crosses out ${s.id}`
@@ -60,7 +60,7 @@ export function penMeaning(board: Board, pen: Shape): string | undefined {
     const alongside = Math.min(pen.x + pen.w, s.x + s.w) - Math.max(pen.x, s.x) > 0.5 * Math.min(pen.w, s.w)
     if (flat && alongside && pen.y + pen.h / 2 > s.y + s.h - 15 && pen.y + pen.h / 2 < s.y + s.h + 35) return `underlines ${s.id}`
   }
-  const at = (p: Point) => solids.find((s) => within(inflate(s, 24), p))
+  const at = (p: Point) => solids.findLast((s) => within(inflate(s, 24), p))
   const [a, b] = [at(start), at(end)]
   if (a && b && a !== b) return `line from ${a.id} to ${b.id}`
   const [cx, cy] = center(pen)

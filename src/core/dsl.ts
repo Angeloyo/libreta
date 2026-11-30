@@ -15,14 +15,19 @@
 
 import { parseOps, type Op } from './ops.ts'
 import { didYouMean } from './suggest.ts'
+import { CONTROL_NAMES } from './ui.ts'
 
-const KINDS = ['box', 'ellipse', 'diamond', 'text', 'sticky', 'frame']
+const KINDS = ['box', 'ellipse', 'diamond', 'text', 'sticky', 'frame', 'image']
+// Shorthands: `group` is an invisible frame, `screen` a device frame, the controls are boxes.
+const SPECIAL = ['group', 'screen', ...CONTROL_NAMES]
+const COMMANDS = [...KINDS, ...SPECIAL, 'table', 'connect', 'update', 'move', 'delete']
 const COLORS = ['black', 'grey', 'blue', 'violet', 'green', 'yellow', 'orange', 'red', 'pink']
 const STROKES = ['solid', 'dashed', 'dotted']
 const LINKS: Record<string, string> = { '->': 'end', '<->': 'both', '--': 'none' }
 const KEYS = [
-  'in', 'after', 'before', 'right-of', 'left-of', 'above', 'below', 'near', 'gap', 'align', 'at', 'by',
-  'w', 'h', 'text', 'color', 'fill', 'stroke', 'size', 'layout', 'spacing', 'cols', 'heads', 'from', 'to',
+  'in', 'after', 'before', 'right-of', 'left-of', 'above', 'below', 'near', 'gap', 'align', 'at', 'rect', 'by', 'src',
+  'w', 'h', 'text', 'color', 'fill', 'stroke', 'size', 'layout', 'spacing', 'cols', 'heads', 'from', 'to', 'route',
+  'device', 'url', 'ui', 'icon', 'font',
 ]
 const IGNORED = ['pinned', 'by=human', 'by=agent'] // annotations the read view prints
 
@@ -30,8 +35,8 @@ const TOKEN = /"(?:[^"\\]|\\.)*"|\([^)]*\)|[^\s=]+=(?:"(?:[^"\\]|\\.)*"|\([^)]*\
 
 function value(raw: string): unknown {
   if (raw.startsWith('"')) return JSON.parse(raw)
-  const nums = raw.replace(/[()]/g, '').split(',')
-  if (nums.length === 2 && nums.every((n) => n.trim() !== '' && !isNaN(Number(n)))) return nums.map(Number)
+  const nums = raw.startsWith('(') ? raw.slice(1, -1).trim().split(/\s*,\s*|\s+|x/) : raw.split(',')
+  if ((nums.length === 2 || nums.length === 4) && nums.every((n) => n.trim() !== '' && !isNaN(Number(n)))) return nums.map(Number)
   if (raw !== '' && !isNaN(Number(raw))) return Number(raw)
   return raw
 }
@@ -103,12 +108,15 @@ function parseLine(tokens: string[]): Record<string, unknown>[] {
   const op: Record<string, unknown> = {}
   let args = rest
   if (KINDS.includes(head)) Object.assign(op, { op: 'create', kind: head })
+  else if (head === 'group') Object.assign(op, { op: 'create', kind: 'frame', group: true })
+  else if (head === 'screen') Object.assign(op, { op: 'create', kind: 'frame', device: 'phone' })
+  else if (SPECIAL.includes(head)) Object.assign(op, { op: 'create', kind: 'box', ui: head })
   else if (head === 'update' || head === 'move') {
     if (!rest[0]) throw new Error(`${head} needs a shape id`)
     Object.assign(op, { op: head, id: rest[0] })
     args = rest.slice(1)
-  } else if (head === 'connect' || LINKS[tokens[1]]) {
-    // connect [id] a -> b   or the shorthand   a -> b
+  } else if (head === 'connect' || LINKS[tokens[1]] || LINKS[tokens[2]]) {
+    // connect [id] a -> b, or the shorthands a -> b and (as `libreta read` prints it) id a -> b
     args = head === 'connect' ? rest : tokens
     if (args[2] && LINKS[args[2]] && !LINKS[args[1]]) {
       op.id = args[0]
@@ -120,14 +128,14 @@ function parseLine(tokens: string[]): Record<string, unknown>[] {
     if (link !== '->') op.heads = LINKS[link]
     args = args.slice(3)
   } else {
-    throw new Error(`unknown command "${head}" — start a line with a shape kind (${KINDS.join(', ')}), table, connect, update, move or delete${didYouMean(head, [...KINDS, 'table', 'connect', 'update', 'move', 'delete'])}`)
+    throw new Error(`unknown command "${head}" — start a line with a shape (${[...KINDS, ...SPECIAL].join(', ')}), table, connect, update, move or delete${didYouMean(head, COMMANDS)}`)
   }
 
   for (let i = 0; i < args.length; i++) {
     const token = args[i]
     if (IGNORED.includes(token)) continue
     if (token.startsWith('"')) {
-      op.text = JSON.parse(token)
+      op[op.kind === 'image' ? 'src' : 'text'] = JSON.parse(token)
       continue
     }
     const geo = geometry(token)
@@ -139,6 +147,8 @@ function parseLine(tokens: string[]): Record<string, unknown>[] {
     if (token === 'fit' && op.op === 'update') op.fit = true
     else if (COLORS.includes(token)) op.color = token
     else if (STROKES.includes(token)) op.stroke = token
+    else if (token === 'straight') op.route = 'straight'
+    else if (token === 'on' || token === 'off') op.fill = token === 'on' ? 'solid' : 'none' // toggles and checkboxes
     else if (token === 'in' && args[i + 1]) op.in = args[++i] === 'none' ? null : args[i]
     else if (token.includes('=')) {
       const at = token.indexOf('=')
@@ -146,14 +156,14 @@ function parseLine(tokens: string[]): Record<string, unknown>[] {
       const val = token.slice(at + 1)
       if (!KEYS.includes(key)) throw new Error(`unknown key "${key}"${didYouMean(key, KEYS)}`)
       op[key.replace('-', '_')] = key === 'in' && val === 'none' ? null : value(val)
-    } else if (op.op === 'create' && op.id === undefined && op.text === undefined && /^[A-Za-z][\w-]*$/.test(token)) {
+    } else if (op.op === 'create' && op.id === undefined && op.text === undefined && op.src === undefined && /^[A-Za-z][\w-]*$/.test(token)) {
       op.id = token
     } else {
       throw new Error(`don't know what "${token}" means here`)
     }
   }
   // Values like text=42 or in=7 arrive as numbers; ids and text are always strings.
-  for (const key of ['text', 'in', 'after', 'before', 'right_of', 'left_of', 'above', 'below', 'near']) {
+  for (const key of ['text', 'src', 'in', 'after', 'before', 'right_of', 'left_of', 'above', 'below', 'near']) {
     if (typeof op[key] === 'number') op[key] = String(op[key])
   }
   return [op]

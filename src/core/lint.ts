@@ -3,7 +3,7 @@
 
 import { routeArrow } from './arrows.ts'
 import { contains, inflate, intersects, pathHitsRect } from './geometry.ts'
-import { isSolid, type Board, type Rect, type Shape } from './model.ts'
+import { ancestors, getShape, isSolid, type Board, type Rect, type Shape } from './model.ts'
 import { missingGlyphs, shapeText, textArea } from './text.ts'
 
 export interface Problem {
@@ -54,14 +54,17 @@ export function lint(board: Board): Problem[] {
 
   // Characters the font can't draw show up as blank space.
   for (const s of board.shapes) {
-    const missing = missingGlyphs(s.text)
+    const missing = missingGlyphs(s.text, s.font === 'mono')
     if (missing.length) problems.push({ ids: [s.id], message: `${s.id} uses characters the board's font can't draw (${missing.join(' ')}) — they show as blank; use plain text` })
   }
 
   // Arrows that cut through shapes, and labels sitting on shapes or on each other.
   const labels: { id: string; rect: Rect }[] = []
   for (const arrow of board.shapes.filter((s) => s.kind === 'arrow')) {
-    const ends = new Set([endId(arrow.from), endId(arrow.to)])
+    const ends = new Set([arrow.from, arrow.to].flatMap((e) => {
+      const s = getShape(board, endId(e) ?? '')
+      return s ? [s.id, ...ancestors(board, s).map((p) => p.id)] : []
+    }))
     const route = routeArrow(board, arrow)
     if (route.label) {
       const clash = labels.find((l) => intersects(l.rect, route.label!, 2))
@@ -70,7 +73,7 @@ export function lint(board: Board): Problem[] {
     }
     const name = `${arrow.id} (${endId(arrow.from) ?? 'point'} -> ${endId(arrow.to) ?? 'point'})`
     for (const s of solids) {
-      if (!ends.has(s.id) && pathHitsRect(route.points, inflate(s, -2))) {
+      if (!ends.has(s.id) && arrow.route !== 'straight' && pathHitsRect(route.points, inflate(s, -2))) {
         problems.push({ ids: [arrow.id, s.id], message: `arrow ${name} passes through ${s.id} — move a shape to clear the path` })
       }
       if (route.label && intersects(route.label, s, 2) && !contains(s, route.label)) {

@@ -18,13 +18,17 @@ answer, circle what's unclear and ask about it.
 
 - **You both draw.** Sketch a rough idea and the agent turns it into a clean design. Change what it
   drew and it picks up your edits on its next turn.
-- **Live, and laid out for you.** Frames, arrows, tables and notes appear in your browser as the
-  agent draws them, already arranged.
+- **Live, and laid out for you.** Sketched screens, flows, timelines and charts appear in your
+  browser as the agent draws them, already arranged.
 - **Point instead of describe.** Circle, cross out, underline, move or sketch on the board, then
   ask in chat. The agent knows what you marked: a loop around a step reads as `circles <that step>`.
+- **Real screenshots, marked up.** Paste or drop an image, or have the agent put one there, then
+  outline the parts that matter and point at them from notes beside it. The marks stay on the
+  picture when it moves or resizes.
 - **Who did what.** Every change is kept. Hover one to see what it touched, replay how the idea
   grew, or restore any version.
 - **Plain local files.** Boards are JSON files in `~/Libreta`, so folders, Finder and git just work.
+  Images are kept once each in `~/Libreta/.assets`, named by their content.
 - **Any coding agent.** Claude Code, Codex, Cursor: anything that can run shell commands.
 
 <img src="assets/readme/app.png" alt="The Libreta app: a board library on the left and a board with a sign-in flow, a decision tree and two data tables">
@@ -91,6 +95,8 @@ Then ask your agent to explain something on the board. It will:
   instead)
 
 The "✦ Claude changed this · Undo" button (named after your agent) rejects its latest change.
+The ☾ / ☀ button switches between dark and light; until you pick one, Libreta follows your system.
+Paste (⌘V) or drop an image file to put it on the board; shapes you draw on it stay on it.
 
 **History** (top right) lists who did what, newest first:
 
@@ -118,6 +124,7 @@ Your agent can see the same list with `libreta history`.
 | Enter / double-click | edit text |
 | ⌫ | delete |
 | ⌘Z / ⇧⌘Z | undo / redo |
+| ⌘V, drop a file | add an image |
 | ⇧1 | fit to content |
 | space-drag, scroll | pan |
 | ⌘-scroll, pinch | zoom |
@@ -143,7 +150,9 @@ npm run check          # type-check
   - `lint.ts`, `view.ts`, `ink.ts`: what the agent reads
   - `render.ts`: SVG
   - `diagram.ts`: ELK auto-layout
-- `src/server`: the HTTP API for the CLI, the WebSocket for browsers, the library on disk
+  - `ui.ts`, `icons.ts`: screens, UI controls and icons for sketching interfaces
+- `src/server`: the HTTP API for the CLI, the WebSocket for browsers, the library on disk and its
+  images (`assets.ts`)
 - `src/cli`: the `libreta` command
 - `src/web`: the React app
   - `canvas/view.ts`: rendering and camera
@@ -155,4 +164,8 @@ npm run check          # type-check
 ## Credits
 
 The hand-drawn font is [Shantell Sans](https://github.com/arrowtype/shantell-sans) by Shantell
-Martin and Arrow Type, under the SIL Open Font License (`assets/fonts/OFL.txt`).
+Martin and Arrow Type, under the SIL Open Font License (`assets/fonts/OFL.txt`). The monospace font
+is [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), also under the SIL Open Font
+License (`assets/fonts/OFL-JetBrainsMono.txt`). Icons come from [Lucide](https://lucide.dev) (ISC)
+and brand logos from [Simple Icons](https://simpleicons.org) (CC0); `node scripts/icons.ts` rebuilds
+the set.

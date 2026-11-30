@@ -273,3 +273,99 @@ test('history: the board at an earlier rev, and restoring it as a new change', (
   assert.equal(board.log[0].agent, 'claude')
   assert.equal(shapesAt(board, -1), undefined)
 })
+
+/** Applies line-format source and returns the errors instead of failing. */
+function errorsOf(board: Board, source: string): string[] {
+  const { ops, errors } = parseDsl(source)
+  return [...errors, ...apply(board, ops, { by: 'agent' }).errors]
+}
+
+test('placement: frames stacked with below= share a left edge', () => {
+  const board = run(emptyBoard('t'), 'frame a "Wide" w=700 h=200\nframe b "Narrow" w=300 h=160 below=a\nframe c "Mid" w=500 h=160 below=b')
+  assert.equal(shape(board, 'b').x, shape(board, 'a').x)
+  assert.equal(shape(board, 'c').x, shape(board, 'a').x)
+})
+
+test('placement: one side per direction, combined; beside a shape in a frame joins that frame', () => {
+  let board = run(emptyBoard('t'), 'frame f "Page" w=600 h=300\nbox side "Side" in=f at=(30,80) w=100 h=150\ntext head "Header" in=f at=(200,70)')
+  board = run(board, 'box main "Main" below=head right-of=side')
+  const [main, side, head] = ['main', 'side', 'head'].map((id) => shape(board, id))
+  assert.equal(main.parent, 'f', 'joined the frame of the shapes it was placed by')
+  assert.equal(main.x, side.x + side.w + 40)
+  assert.equal(main.y, head.y + head.h + 40)
+  assert.match(errorsOf(board, 'box x "X" below=head above=side')[0], /one side per direction/)
+  assert.match(errorsOf(board, 'box y "Y"\nbox z "Z" in=f below=y')[0], /y is on the board, outside any frame but z is in frame f/)
+})
+
+test('arrows: straight goes through what is in the way, and lint accepts it', () => {
+  const board = run(emptyBoard('t'), 'box a "A" at=(0,0)\nbox wall "Wall" at=(200,0)\nbox b "B" at=(400,0)\nconnect l a -- b straight')
+  assert.equal(routeArrow(board, shape(board, 'l')).points.length, 2)
+  assert.deepEqual(lint(board), [])
+  assert.match(readView(board), /l a -- b straight/)
+})
+
+test('groups: lay out their children and draw nothing (no title, no padding)', () => {
+  const board = run(emptyBoard('t'), 'group row layout=row\nellipse dot "" w=14 h=14 in=row\ntext t "Order created" in=row\npill s "sent" in=row')
+  const [row, dot, s] = ['row', 'dot', 's'].map((id) => shape(board, id))
+  assert.equal(row.x, dot.x, 'no padding')
+  assert.equal(row.x + row.w, s.x + s.w)
+  assert.equal(row.layout, 'row')
+  assert.match(errorsOf(board, 'group g "Title"')[0], /a group draws nothing/)
+  assert.match(readView(board), /^group row \(/m)
+})
+
+test('screens: a device frame stacks its content from the left; inputs and dividers fill its width', () => {
+  const board = run(emptyBoard('t'), 'screen app "Settings"\ninput email "ana@gmail.com" in=app\ntoggle push "Push" on in=app\ndivider d in=app\nbutton save "Save" in=app')
+  const [app, email, push, d, save] = ['app', 'email', 'push', 'd', 'save'].map((id) => shape(board, id))
+  assert.equal(app.w, 390, 'a phone')
+  assert.equal(app.layout, 'col')
+  assert.equal(email.w, app.w - 40)
+  assert.equal(d.w, app.w - 40)
+  assert.equal(push.x, email.x, 'left-aligned')
+  assert.ok(save.w < email.w, 'buttons keep their own size')
+  assert.equal(save.color, 'blue')
+  assert.equal(save.fill, 'solid')
+  assert.equal(push.fill, 'solid', '`on` turns a toggle on')
+  const view = readView(board)
+  assert.match(view, /^screen app "Settings" \(\S+ \S+\) device=phone$/m)
+  assert.match(view, /^ {2}toggle push "Push" \(\S+ \S+\) on$/m)
+  assert.match(view, /^ {2}button save "Save" \(\S+ \S+\)$/m, 'defaults are left out')
+})
+
+test('icons: unknown names suggest one; an icon makes room for itself', () => {
+  const board = run(emptyBoard('t'), 'box a "Alerts"\nbox b "Alerts" icon=bell')
+  assert.ok(shape(board, 'b').w > shape(board, 'a').w)
+  assert.match(errorsOf(board, 'box c "C" icon=bel')[0], /no icon "bel" — did you mean "bell"\?/)
+  const removed = run(board, 'update b icon=none')
+  assert.equal(shape(removed, 'b').icon, undefined)
+})
+
+test('mono: monospace text is measured per character and keeps its indentation', () => {
+  const board = run(emptyBoard('t'), 'text code "{\\n  \\"ok\\": true\\n}" font=mono')
+  const code = shape(board, 'code')
+  assert.equal(code.w, 150, 'the longest line, 12 characters × 0.6 × 20px, rounded up to 10')
+  assert.match(readView(board), /font=mono/)
+  assert.deepEqual(parseDsl(readView(board).split('\n')[2]).errors, [])
+})
+
+test('read view: the new shapes read back as lines that recreate them', () => {
+  const source = 'screen web "Events" device=desktop url="acme.com/events"\ngroup r layout=row in=web\npill s "200 OK" green icon=circle-check in=r\ntext t "order.created" font=mono in=r\nbox x "X" right-of=web\nbox y "Y" below=x\nconnect l x -- y straight'
+  const board = run(emptyBoard('t'), source)
+  const lines = readView(board).split('\n').slice(2).map((l) => l.trim().replace(/\(\S+ \S+\)/, ''))
+  const again = run(emptyBoard('t'), lines.join('\n'))
+  for (const s of board.shapes) {
+    const t = shape(again, s.id)
+    // (Nesting shows as indentation in the read view, not as in=, so the parent isn't compared.)
+    for (const k of ['kind', 'text', 'color', 'fill', 'size', 'group', 'device', 'url', 'ui', 'icon', 'font', 'route', 'layout'] as const) {
+      assert.deepEqual(t[k], s[k], `${s.id}.${k}`)
+    }
+  }
+})
+
+test('diagram: a loop back keeps the flow in the order it was written', async () => {
+  const { ops } = parseDsl('box send "Send"\ndiamond ok "2xx?"\nellipse done "Done"\ndiamond failed "Failed 5x?"\nbox retry "Back off"\nsend -> ok\nok -> done "yes"\nok -> failed "no"\nfailed -> retry "no"\nretry -> send')
+  const laid = await layoutDiagram(emptyBoard('t'), ops, { frame: { id: 'd', title: 'Lifecycle' } })
+  const board = apply(emptyBoard('t'), laid.ops, { by: 'agent' }).board
+  assert.ok(shape(board, 'failed').x > shape(board, 'ok').x, 'the failure check comes after the 2xx check')
+  assert.ok(shape(board, 'send').x < shape(board, 'ok').x)
+})

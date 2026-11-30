@@ -5,12 +5,14 @@ import type { CanvasView } from './canvas/view.ts'
 import { Sidebar } from './Sidebar.tsx'
 import { HistoryPanel } from './HistoryPanel.tsx'
 import { agentLabel, connect, fromHash, openBoard, toggleHistory, undoAgent, useStore } from './store.ts'
+import { useTheme } from './theme.ts'
 
 export function App() {
   const state = useStore()
   const view = useRef<CanvasView>(undefined)
   const editor = useRef<Editor>(undefined)
   const [zoom, setZoom] = useState(1)
+  const [theme, toggleTheme] = useTheme()
 
   useEffect(() => {
     connect()
@@ -44,6 +46,9 @@ export function App() {
               {Math.round(zoom * 100)}%
             </button>
           )}
+          <button className="theme" onClick={toggleTheme} title={theme === 'dark' ? 'Light mode' : 'Dark mode'}>
+            {theme === 'dark' ? '☀' : '☾'}
+          </button>
           <span className={state.connected ? 'dot on' : 'dot'} title={state.connected ? 'connected' : 'reconnecting…'} />
         </header>
         <div className="workspace">

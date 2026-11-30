@@ -2,11 +2,13 @@
 // Ops say what and where (relative); this file turns that into exact positions.
 
 import { center } from './geometry.ts'
-import { defaultAnchor, descendants, hug, moveTo, placeBeside, placeInFreeSpot, placeNear, settle, type Side } from './layout.ts'
-import { getShape, LOG_LIMIT, nextId, type Author, type Board, type Change, type Changeset, type End, type Rect, type Shape } from './model.ts'
+import { defaultAnchor, descendants, hug, moveTo, placeBeside, placeCorner, placeInFreeSpot, placeNear, resizeImage, settle, type Side } from './layout.ts'
+import { getShape, imageFit, imageScale, imageSize, LOG_LIMIT, nextId, type Author, type Board, type Change, type Changeset, type End, type Rect, type Shape } from './model.ts'
 import type { ConnectOp, CreateOp, MoveOp, Op, UpdateOp } from './ops.ts'
+import { hasIcon, ICON_NAMES } from './icons.ts'
 import { didYouMean } from './suggest.ts'
-import { autoSize, contentTop, fitHeight, fontSizeOf, textWidth } from './text.ts'
+import { autoSize, contentTop, fitHeight, fontSizeOf, textWidth, titleBand } from './text.ts'
+import { CONTROLS, DEVICES } from './ui.ts'
 
 export interface ApplyContext {
   by: Author
@@ -31,7 +33,7 @@ export interface ApplyResult {
   errors: string[]
 }
 
-const PREFIX: Record<string, string> = { box: 'b', ellipse: 'e', diamond: 'd', text: 't', sticky: 'n', frame: 'f', pen: 'p', arrow: 'a' }
+const PREFIX: Record<string, string> = { box: 'b', ellipse: 'e', diamond: 'd', text: 't', sticky: 'n', frame: 'f', image: 'i', pen: 'p', arrow: 'a' }
 
 class OpError extends Error {}
 
@@ -93,16 +95,31 @@ class Run {
     return shape
   }
 
-  private frame(id: string): Shape {
-    const frame = this.get(id)
-    if (frame.kind !== 'frame') throw new OpError(`"${id}" is a ${frame.kind}, not a frame — only frames can contain shapes`)
-    return frame
+  private container(id: string): Shape {
+    const container = this.get(id)
+    if (container.kind !== 'frame' && container.kind !== 'image') throw new OpError(`"${id}" is a ${container.kind} — only frames and images can contain shapes`)
+    return container
+  }
+
+  private image(shape: Shape, src: string | undefined): void {
+    if (shape.kind !== 'image') {
+      if (src !== undefined) throw new OpError(`src is for images; ${shape.id} is a ${shape.kind}`)
+      return
+    }
+    if (shape.text) throw new OpError(`images have no text — put a text beside it, or the image in a titled frame`)
+    if (src === undefined) return
+    if (!imageSize(src)) throw new OpError(`"${src}" isn't a stored image — give the path of a PNG, JPEG or WebP file`)
+    shape.src = src
   }
 
   private create(op: CreateOp): void {
     const id = op.id ?? nextId(this.board, PREFIX[op.kind])
     const existing = getShape(this.board, id)
     if (existing) throw new OpError(`id "${id}" is taken by ${existing.kind} "${existing.text}" — pick another id, or use update`)
+    if (op.ui && op.ui !== 'none' && op.kind !== 'box') throw new OpError(`ui=${op.ui} is for boxes`)
+    if ((op.group || op.device || op.url) && op.kind !== 'frame') throw new OpError(`groups and screens are frames: use group or screen`)
+    if (op.group && op.text) throw new OpError(`a group draws nothing, so it has no title — use a frame for a titled box`)
+    const control = op.ui && op.ui !== 'none' ? CONTROLS[op.ui] : undefined
     const shape: Shape = {
       id,
       kind: op.kind,
@@ -111,20 +128,27 @@ class Run {
       w: 0,
       h: 0,
       text: op.text ?? '',
-      color: op.color ?? (op.kind === 'sticky' ? 'yellow' : op.kind === 'frame' ? 'grey' : 'black'),
-      fill: op.fill ?? 'none',
+      color: op.color ?? control?.color ?? (op.kind === 'sticky' ? 'yellow' : op.kind === 'frame' ? 'grey' : 'black'),
+      fill: op.fill ?? control?.fill ?? 'none',
       stroke: op.stroke ?? 'solid',
-      size: op.size ?? 'm',
+      size: op.size ?? control?.size ?? 'm',
       by: this.ctx.by,
     }
+    if (control) shape.ui = op.ui as Shape['ui']
+    if (op.kind === 'image' && !op.src) throw new OpError(`an image needs a file: image ${id} "/path/to/screen.png"`)
+    this.image(shape, op.src)
+    this.textStyle(shape, op.icon, op.font)
     if (op.kind === 'frame') {
-      shape.layout = op.layout ?? 'none'
+      shape.layout = op.layout ?? (op.device ? 'col' : 'none')
       if (op.spacing !== undefined) shape.spacing = op.spacing
       if (op.cols !== undefined) shape.cols = op.cols
+      if (op.group) shape.group = true
+      if (op.device) shape.device = op.device
+      if (op.url) shape.url = op.url
     }
     if (op.kind === 'pen') setPoints(shape, op.points ?? [])
     else this.size(shape, op.w, op.h)
-    if (op.in) shape.parent = this.frame(op.in).id
+    if (op.in) shape.parent = this.container(op.in).id
 
     const sibling = op.after ?? op.before
     if (sibling) {
@@ -141,7 +165,17 @@ class Run {
    * Only h: the width stays. Both: fixed.
    */
   private size(shape: Shape, w?: number, h?: number): void {
+    if (shape.kind === 'image') {
+      const fit = imageFit(shape.src!, w, h)
+      return resizeImage(this.board, shape, fit.w, fit.h)
+    }
     if (shape.kind === 'frame') {
+      if (shape.group) return void ([shape.w, shape.h] = [w ?? 0, h ?? 0]) // it hugs its children
+      if (shape.device) {
+        shape.w = w ?? DEVICES[shape.device].w
+        shape.h = h ?? titleBand(shape) + DEVICES[shape.device].minH
+        return
+      }
       shape.w = w ?? Math.max(shape.w, 320, textWidth(shape.text, fontSizeOf(shape), true) + 60)
       shape.h = h ?? Math.max(shape.h, contentTop(shape) + 160)
       return
@@ -173,19 +207,27 @@ class Run {
 
   /** Puts a shape where the op asks: exact spot, beside another shape, its frame's layout, or a free spot. */
   private position(shape: Shape, op: CreateOp | MoveOp): void {
+    const sides = SIDES.filter((k) => op[k])
+    if (op.rect && (op.at || sides.length)) throw new OpError(`rect= already says where it goes on the image: leave out at=, right-of= and the like`)
+    if (sides.length) this.joinFrameOf(shape, op, sides)
     const parent = shape.parent ? getShape(this.board, shape.parent) : undefined
     const arranged = parent?.layout && parent.layout !== 'none'
-    const side = SIDES.find((k) => op[k])
-    if (arranged && (op.at || side)) {
+    if (arranged && (op.at || sides.length)) {
       throw new OpError(
         `"${parent!.id}" arranges its children (layout=${parent!.layout}); use after/before to order them, or update ${parent!.id} layout=none`,
       )
     }
-    if (op.at) moveTo(this.board, shape, op.at[0], op.at[1])
-    else if (side) {
-      if (op[side] === shape.id) throw new OpError(`a shape can't be placed relative to itself`)
+    if (op.rect) {
+      if (parent?.kind !== 'image') throw new OpError(`rect= is a spot on an image, in the image's own pixels — add in=<image id>`)
+      const [x, y, w, h] = op.rect.map((v) => v * imageScale(parent))
+      this.size(shape, w, h)
+      moveTo(this.board, shape, parent.x + x, parent.y + y)
+    } else if (op.at) moveTo(this.board, shape, op.at[0], op.at[1])
+    else if (sides.length) {
       this.placeRelative(shape, op)
       this.relative.push([shape, op])
+    } else if (parent?.kind === 'image' && op.op === 'create') {
+      throw new OpError(`say where ${shape.id} goes on ${parent.id}: rect=(x,y wxh) in the image's own pixels`)
     } else if (!arranged) {
       if (op.op === 'move') return
       const partner = this.partnerOf(shape)
@@ -196,11 +238,54 @@ class Run {
     this.lastPlaced = shape
   }
 
+  /**
+   * A shape placed beside others lives in their frame. Without in= it joins that frame; when in=
+   * (or after/before) puts it somewhere the shapes it's placed by aren't, the op fails rather than
+   * drop the shape outside its frame.
+   */
+  private joinFrameOf(shape: Shape, op: CreateOp | MoveOp, sides: SideKey[]): void {
+    const across = sides.filter((k) => k === 'right_of' || k === 'left_of')
+    const upDown = sides.filter((k) => k === 'above' || k === 'below')
+    if (sides.includes('near') ? sides.length > 1 : across.length > 1 || upDown.length > 1) {
+      throw new OpError(`use one side per direction, e.g. below=a right-of=b (got ${sides.map(dashed).join(' ')})`)
+    }
+    const targets = sides.map((k) => this.get(op[k]!))
+    const inside = descendants(this.board, shape.id)
+    for (const t of targets) {
+      if (t === shape) throw new OpError(`a shape can't be placed relative to itself`)
+      if (inside.includes(t)) throw new OpError(`${shape.id} can't be placed beside ${t.id}: ${t.id} is inside it`)
+    }
+    if (op.in === undefined && !op.after && !op.before) {
+      if (targets[0].parent) shape.parent = targets[0].parent
+      else delete shape.parent
+    }
+    const where = (s: Shape) => (s.parent ? `in ${getShape(this.board, s.parent)?.kind} ${s.parent}` : 'on the board, outside any frame')
+    sides.forEach((k, i) => {
+      if (!this.within(targets[i], shape.parent)) {
+        throw new OpError(`${dashed(k)}=${targets[i].id}: ${targets[i].id} is ${where(targets[i])} but ${shape.id} is ${where(shape)} — place it beside a shape in its own frame, or leave in= out`)
+      }
+    })
+  }
+
+  /** Whether a shape is inside a frame (at any depth). Everything is within the board itself. */
+  private within(s: Shape, frame: string | undefined): boolean {
+    if (!frame) return true
+    for (let p = s.parent; p; p = getShape(this.board, p)?.parent) if (p === frame) return true
+    return false
+  }
+
   private placeRelative(shape: Shape, op: CreateOp | MoveOp, board = this.board): void {
-    const side = SIDES.find((k) => op[k])!
+    const sides = SIDES.filter((k) => op[k])
+    if (sides.length === 2) {
+      const across = sides.find((k) => k === 'right_of' || k === 'left_of')!
+      const upDown = sides.find((k) => k === 'above' || k === 'below')!
+      return placeCorner(board, shape, this.get(op[across]!), SIDE[across] as 'right' | 'left', this.get(op[upDown]!), SIDE[upDown] as 'above' | 'below', op.gap)
+    }
+    const [side] = sides
     const target = this.get(op[side]!)
     if (side === 'near') placeNear(board, shape, target, op.gap)
-    else placeBeside(board, shape, target, SIDE[side], op.gap, op.align)
+    // Frames line up by their edges, so a column of sketches reads as a column; other shapes center.
+    else placeBeside(board, shape, target, SIDE[side], op.gap, op.align ?? (shape.kind === 'frame' ? 'start' : 'center'))
   }
 
   /** Redoes this batch's relative placements, in order. Returns whether there were any. */
@@ -259,6 +344,7 @@ class Run {
       from: this.end(op.from),
       to: this.end(op.to),
       heads: op.heads ?? 'end',
+      ...(op.route === 'straight' ? { route: 'straight' as const } : {}),
       by: this.ctx.by,
     })
   }
@@ -274,20 +360,28 @@ class Run {
         delete fields[key]
       }
     }
-    const { w, h, from, to, points, fit, ...rest } = fields as Partial<UpdateOp>
+    const { w, h, from, to, points, fit, src, ...rest } = fields as Partial<UpdateOp>
+    if (rest.ui && rest.ui !== 'none' && shape.kind !== 'box') throw new OpError(`ui=${rest.ui} is for boxes; ${shape.id} is a ${shape.kind}`)
+    if ((rest.device || rest.url) && !shape.device) throw new OpError(`device and url are for screens; ${shape.id} is a ${shape.kind}`)
     const textChanged = rest.text !== undefined && rest.text !== shape.text
-    const sizeChanged = rest.size !== undefined && rest.size !== shape.size
-    for (const [key, value] of Object.entries(rest)) if (value !== undefined) (shape as unknown as Record<string, unknown>)[key] = value
+    const sizeChanged = (['size', 'ui', 'icon', 'font'] as const).some((k) => rest[k] !== undefined && rest[k] !== (shape[k] ?? (k === 'font' ? 'hand' : undefined)))
+    const { icon, font, ...plain } = rest
+    for (const [key, value] of Object.entries(plain)) if (value !== undefined) (shape as unknown as Record<string, unknown>)[key] = value
+    this.image(shape, src)
+    this.textStyle(shape, icon, font)
+    if ((shape.ui as string) === 'none') delete shape.ui
+    if (rest.device && !w) shape.w = DEVICES[rest.device].w
     if (from !== undefined) shape.from = this.end(from)
     if (to !== undefined) shape.to = this.end(to)
     if (points !== undefined && shape.kind === 'pen') setPoints(shape, points)
+    if ((shape.route as string) === 'auto') delete shape.route
     if (shape.kind === 'arrow' || shape.kind === 'pen') return
     if (fit) {
       if (shape.kind !== 'frame') throw new OpError(`fit is for frames; ${shape.id} is a ${shape.kind}`)
       hug(this.board, shape)
       return
     }
-    if (w || h) this.size(shape, w, h)
+    if (w || h || src) this.size(shape, w ?? (h ? undefined : shape.w), h)
     else if (textChanged || sizeChanged) this.refit(shape)
   }
 
@@ -302,9 +396,9 @@ class Run {
     if (op.in !== undefined) {
       if (op.in === null) delete shape.parent
       else {
-        const frame = this.frame(op.in)
-        if (frame === shape || descendants(this.board, shape.id).includes(frame)) throw new OpError(`"${shape.id}" can't go inside itself`)
-        shape.parent = frame.id
+        const container = this.container(op.in)
+        if (container === shape || descendants(this.board, shape.id).includes(container)) throw new OpError(`"${shape.id}" can't go inside itself`)
+        shape.parent = container.id
       }
     }
     const sibling = op.after ?? op.before
@@ -341,13 +435,29 @@ class Run {
     this.board.shapes = this.board.shapes.filter((s) => !doomed.has(s.id))
   }
 
+  /** Sets (or with `none` / `hand`, removes) a shape's icon and font. */
+  private textStyle(shape: Shape, icon?: string, font?: 'hand' | 'mono'): void {
+    if (icon !== undefined || font !== undefined) {
+      if (shape.kind === 'arrow' || shape.kind === 'pen' || shape.kind === 'frame' || shape.kind === 'image') throw new OpError(`icons and fonts are for shapes with text, not a ${shape.kind}`)
+    }
+    if (icon === 'none') delete shape.icon
+    else if (icon !== undefined) {
+      if (!hasIcon(icon)) throw new OpError(`no icon "${icon}"${didYouMean(icon, ICON_NAMES)} — \`libreta icons\` lists them all`)
+      shape.icon = icon
+    }
+    if (font === 'hand') delete shape.font
+    else if (font) shape.font = font
+  }
+
   private isHumans(shape: Shape, field: string): boolean {
     return this.humanTouched.get(shape.id)?.has(field) ?? false
   }
 }
 
 const SIDES = ['right_of', 'left_of', 'above', 'below', 'near'] as const
+type SideKey = (typeof SIDES)[number]
 const SIDE: Record<string, Side> = { right_of: 'right', left_of: 'left', above: 'above', below: 'below' }
+const dashed = (key: string) => key.replace('_', '-')
 
 /** Pen points come in absolute; the shape stores them relative to its top-left corner. */
 function setPoints(shape: Shape, points: number[][]): void {

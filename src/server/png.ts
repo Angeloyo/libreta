@@ -8,8 +8,9 @@ import { fileURLToPath } from 'node:url'
 import type { Board, Rect } from '../core/model.ts'
 import { renderBoard } from '../core/render.ts'
 import { FONT_FAMILY } from '../core/text.ts'
+import { assetData } from './assets.ts'
 
-const FONTS = ['ShantellSans-Regular.ttf', 'ShantellSans-Bold.ttf'].map((f) => fileURLToPath(new URL(`../../assets/fonts/${f}`, import.meta.url)))
+const FONTS = ['ShantellSans-Regular.ttf', 'ShantellSans-Bold.ttf', 'JetBrainsMono.ttf'].map((f) => fileURLToPath(new URL(`../../assets/fonts/${f}`, import.meta.url)))
 const MAX_SIDE = 1600 // longest edge; keeps text readable and the image around 1–3k tokens
 
 export interface LookOptions {
@@ -19,7 +20,7 @@ export interface LookOptions {
 }
 
 export function renderPng(board: Board, opts: LookOptions): { png: Buffer; width: number; height: number } {
-  const svg = renderBoard(board, opts)
+  const svg = renderBoard(board, { ...opts, href: assetData })
   const [w, h] = (svg.match(/width="(\d+)" height="(\d+)"/) ?? []).slice(1).map(Number)
   const zoom = Math.max(0.4, Math.min(1.5, MAX_SIDE / Math.max(w, h)))
   const image = new Resvg(svg, {

@@ -18,5 +18,11 @@ for (const [weight, path] of Object.entries(fonts)) {
   out.descender = font.descender
   out[weight] = widths
 }
+// The monospace font (font=mono): every character is the same width, so only that and which
+// characters it has are needed.
+const mono = opentype.parse(readFileSync('assets/fonts/JetBrainsMono.ttf').buffer)
+const monoChars: string[] = []
+for (let i = 0; i < mono.glyphs.length; i++) for (const code of mono.glyphs.get(i).unicodes ?? []) monoChars.push(String.fromCodePoint(code))
+out.mono = { unitsPerEm: mono.unitsPerEm, advance: mono.charToGlyph('M').advanceWidth, ascender: mono.ascender, descender: mono.descender, chars: monoChars.join('') }
 writeFileSync('src/core/font-metrics.json', JSON.stringify(out))
 console.log('wrote src/core/font-metrics.json')

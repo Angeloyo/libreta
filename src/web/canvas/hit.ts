@@ -24,6 +24,7 @@ export function hitShape(board: Board, shape: Shape, p: Point, tolerance: number
     return false
   }
   if (shape.kind === 'frame') {
+    if (shape.group) return false // invisible: clicks go to what's in it
     const outer = inflate(shape, tolerance)
     const inner = inflate(shape, -tolerance)
     const title = { x: shape.x, y: shape.y, w: shape.w, h: titleBand(shape) }
@@ -42,12 +43,12 @@ export function shapeAt(board: Board, p: Point, tolerance: number, skip?: (s: Sh
   }
 }
 
-/** The innermost frame containing a point (for dropping shapes into frames). */
-export function frameAt(board: Board, p: Point, skip: Set<string>): Shape | undefined {
+/** The innermost frame or image containing a point (for dropping shapes into it). */
+export function containerAt(board: Board, p: Point, skip: Set<string>): Shape | undefined {
   const order = drawOrder(board)
   for (let i = order.length - 1; i >= 0; i--) {
     const s = order[i]
-    if (s.kind === 'frame' && !skip.has(s.id) && inside(s, p)) return s
+    if (((s.kind === 'frame' && !s.group) || s.kind === 'image') && !skip.has(s.id) && inside(s, p)) return s
   }
 }
 

@@ -3,6 +3,7 @@
 
 import { z } from 'zod'
 import { didYouMean } from './suggest.ts'
+import { CONTROL_NAMES, DEVICE_NAMES } from './ui.ts'
 
 const Id = z.string().regex(/^[A-Za-z][\w-]*$/, 'ids are short words like "api" or "db-2"')
 const Point = z.tuple([z.number(), z.number()])
@@ -15,11 +16,22 @@ const style = {
   size: z.enum(['s', 'm', 'l', 'xl']).optional(),
 }
 
+/** An icon name (see icons.ts), or `none` to remove one. `font=hand` is the default font. */
+const textStyle = {
+  icon: z.string().optional(),
+  font: z.enum(['hand', 'mono']).optional(),
+}
+
 const frameFields = {
   layout: z.enum(['none', 'row', 'col', 'grid', 'table']).optional(),
   spacing: z.number().min(0).optional(),
   cols: z.number().int().min(1).optional(),
+  device: z.enum(DEVICE_NAMES).optional(),
+  url: z.string().optional(),
 }
+
+/** Boxes drawn as a control. `none` (in an update) makes it a plain box again. */
+const Ui = z.enum([...CONTROL_NAMES, 'none'])
 
 const placement = {
   in: Id.nullable().optional(),
@@ -33,17 +45,22 @@ const placement = {
   gap: z.number().optional(),
   align: z.enum(['start', 'center', 'end']).optional(),
   at: Point.optional(),
+  rect: z.tuple([z.number(), z.number(), z.number().positive(), z.number().positive()]).optional(),
 }
 
 const size = { w: z.number().positive().optional(), h: z.number().positive().optional() }
 
 export const CreateOp = z.strictObject({
   op: z.literal('create'),
-  kind: z.enum(['box', 'ellipse', 'diamond', 'text', 'sticky', 'frame', 'pen']),
+  kind: z.enum(['box', 'ellipse', 'diamond', 'text', 'sticky', 'frame', 'image', 'pen']),
   id: Id.optional(),
   text: z.string().optional(),
+  src: z.string().optional(),
   points: z.array(z.array(z.number())).optional(),
+  group: z.boolean().optional(),
+  ui: Ui.optional(),
   ...style,
+  ...textStyle,
   ...frameFields,
   ...placement,
   ...size,
@@ -56,6 +73,7 @@ export const ConnectOp = z.strictObject({
   to: EndRef,
   text: z.string().optional(),
   heads: z.enum(['end', 'both', 'none']).optional(),
+  route: z.enum(['auto', 'straight']).optional(),
   ...style,
 })
 
@@ -65,11 +83,15 @@ export const UpdateOp = z.strictObject({
   /** Frames: shrink (or grow) to hug their children. */
   fit: z.boolean().optional(),
   text: z.string().optional(),
+  src: z.string().optional(),
   from: EndRef.optional(),
   to: EndRef.optional(),
   heads: z.enum(['end', 'both', 'none']).optional(),
+  route: z.enum(['auto', 'straight']).optional(),
   points: z.array(z.array(z.number())).optional(),
+  ui: Ui.optional(),
   ...style,
+  ...textStyle,
   ...frameFields,
   ...size,
 })

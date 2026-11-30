@@ -1,8 +1,8 @@
 // Arrow paths are never stored: they're computed from the shapes an arrow connects.
-// Straight when the way is clear, otherwise the shortest elbow route around obstacles.
+// Straight when the way is clear (or when asked to be), otherwise the shortest elbow route around obstacles.
 
 import { boundaryPoint, center, inflate, intersects, pathHitsRect, pathLength, pointAlong, type Point } from './geometry.ts'
-import { getShape, isSolid, type Board, type End, type Rect, type Shape } from './model.ts'
+import { ancestors, getShape, isSolid, type Board, type End, type Rect, type Shape } from './model.ts'
 import { shapeText } from './text.ts'
 
 const GAP = 6 // space between an arrow tip and the shape it points at
@@ -61,13 +61,14 @@ export function routeArrow(board: Board, arrow: Shape): Route {
   const end = b ? boundaryPoint(b, pa, GAP, pb) : pb
   const straight: Point[] = [start, end]
 
+  const holders = [...ancestors(board, a), ...ancestors(board, b)]
   const obstacles = board.shapes
-    .filter((s) => isSolid(s) && s.id !== a?.id && s.id !== b?.id)
+    .filter((s) => isSolid(s) && s !== a && s !== b && !holders.includes(s))
     .map((s) => inflate(s, 4))
   const clear = (points: Point[]) => !obstacles.some((o) => pathHitsRect(points, o))
 
   let points = straight
-  if (a && b && !clear(straight)) {
+  if (a && b && arrow.route !== 'straight' && !clear(straight)) {
     const ends = [inflate(a, 1), inflate(b, 1)]
     const routes = elbowRoutes(a, b).filter((r) => clear(r) && !ends.some((e) => pathHitsRect(r, e)))
     routes.sort((r1, r2) => cost(r1) - cost(r2))
@@ -77,7 +78,7 @@ export function routeArrow(board: Board, arrow: Shape): Route {
   const offset = a && b ? parallelOffset(board, arrow, a, b) : 0
   let along = offset ? 0.5 + Math.sign(offset) * 0.18 : 0.5
   if (a && b && a.id > b.id) along = 1 - along // measured from the same end for both directions
-  return { points, label: labelRect(arrow, points, obstacles, along) }
+  return { points, label: labelRect(arrow, points, [...obstacles, ...holders.filter(isSolid)], along) }
 }
 
 function cost(points: Point[]): number {
