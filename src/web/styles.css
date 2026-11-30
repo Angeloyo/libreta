@@ -8,17 +8,69 @@
   src: url('/fonts/ShantellSans-Bold.ttf') format('truetype');
   font-weight: 700;
 }
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('/fonts/JetBrainsMono.ttf') format('truetype');
+}
 
 :root {
+  color-scheme: light;
   --bg: #fafaf9;
   --panel: #ffffff;
   --line: #e7e5e4;
   --text: #1c1917;
   --muted: #78716c;
   --accent: #2563eb;
+  --hover: #f5f5f4;
+  --pressed: #e7e5e4;
+  --selected: #e0e7ff;
+  --selected-line: #a5b4fc;
+  --info: #eff6ff;
+  --past: #f5f3ee;
+  --grid: #d6d3d1;
+  --error: #dc2626;
+  --human: #2563eb;
+  --agent: #7c3aed;
+  --agent-bg: #f5f3ff;
+  --agent-line: #c4b5fd;
+  --agent-text: #6d28d9;
+  --editor-bg: rgb(255 255 255 / 0.85);
+  --shadow: rgb(0 0 0 / 0.06);
   font-family: system-ui, -apple-system, sans-serif;
   font-size: 14px;
   color: var(--text);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #161616;
+  --panel: #1f1f22;
+  --line: #313136;
+  --text: #e7e5e4;
+  --muted: #a1a1aa;
+  --accent: #3b82f6;
+  --hover: #29292e;
+  --pressed: #34343a;
+  --selected: #23305a;
+  --selected-line: #4f63c4;
+  --info: #172036;
+  --past: #1b1915;
+  --grid: #3a3a40;
+  --error: #f87171;
+  --human: #60a5fa;
+  --agent: #a78bfa;
+  --agent-bg: #2a2140;
+  --agent-line: #5b45a0;
+  --agent-text: #c4b5fd;
+  --editor-bg: rgb(22 22 22 / 0.85);
+  --shadow: rgb(0 0 0 / 0.4);
+}
+
+/* Dark mode shows the board inverted, like Excalidraw: boards keep their colors on disk, and the
+   PNGs the agent looks at stay light. The swatches get the same treatment so they match the board. */
+:root[data-theme='dark'] .canvas svg,
+:root[data-theme='dark'] .style-panel .swatch {
+  filter: invert(93%) hue-rotate(180deg);
 }
 
 * {
@@ -34,6 +86,7 @@ body,
 
 button {
   font: inherit;
+  color: inherit;
   border: 1px solid var(--line);
   background: var(--panel);
   border-radius: 6px;
@@ -41,7 +94,7 @@ button {
   cursor: pointer;
 }
 button:hover {
-  background: #f5f5f4;
+  background: var(--hover);
 }
 
 .app {
@@ -87,7 +140,7 @@ button:hover {
   min-height: 28px;
 }
 .sidebar .row:hover {
-  background: #f5f5f4;
+  background: var(--hover);
 }
 .sidebar .row .name {
   flex: 1;
@@ -105,7 +158,7 @@ button:hover {
   font-weight: 600;
 }
 .sidebar .board.active {
-  background: #e0e7ff;
+  background: var(--selected);
 }
 .sidebar .actions {
   display: none;
@@ -122,16 +175,18 @@ button:hover {
 }
 .sidebar .actions button:hover {
   color: var(--text);
-  background: #e7e5e4;
+  background: var(--pressed);
 }
 .sidebar .drop > .row,
 .sidebar.drop {
-  outline: 2px dashed #a5b4fc;
+  outline: 2px dashed var(--selected-line);
   outline-offset: -2px;
 }
 .sidebar .name-input {
   flex: 1;
   font: inherit;
+  color: inherit;
+  background: var(--panel);
   padding: 3px 6px;
   border: 1px solid var(--accent);
   border-radius: 4px;
@@ -147,7 +202,7 @@ button:hover {
   padding: 1px 6px;
 }
 .sidebar-error {
-  color: #dc2626;
+  color: var(--error);
   font-size: 12px;
   margin-bottom: 8px;
 }
@@ -183,7 +238,7 @@ header .spacer {
   color: var(--muted);
 }
 .error {
-  color: #dc2626;
+  color: var(--error);
   max-width: 50%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -193,7 +248,11 @@ header .spacer {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #d6d3d1;
+  background: var(--grid);
+}
+header button.theme {
+  width: 30px;
+  padding: 4px 0;
 }
 .dot.on {
   background: #22c55e;
@@ -204,7 +263,7 @@ header .spacer {
   position: relative;
   overflow: hidden;
   background-color: var(--bg);
-  background-image: radial-gradient(circle, #d6d3d1 1px, transparent 1px);
+  background-image: radial-gradient(circle, var(--grid) 1px, transparent 1px);
   touch-action: none;
   user-select: none;
 }
@@ -270,7 +329,7 @@ header .spacer {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 10px;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 0.06);
+  box-shadow: 0 2px 8px var(--shadow);
 }
 .toolbar button {
   width: 34px;
@@ -280,7 +339,7 @@ header .spacer {
   padding: 0;
 }
 .toolbar button.active {
-  background: #e0e7ff;
+  background: var(--selected);
   color: var(--accent);
 }
 
@@ -295,7 +354,7 @@ header .spacer {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 10px;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 0.06);
+  box-shadow: 0 2px 8px var(--shadow);
 }
 .style-panel .row {
   display: flex;
@@ -310,8 +369,8 @@ header .spacer {
   font-size: 12px;
 }
 .style-panel button.active {
-  background: #e0e7ff;
-  border-color: #a5b4fc;
+  background: var(--selected);
+  border-color: var(--selected-line);
 }
 .style-panel .swatch {
   width: 20px;
@@ -321,7 +380,7 @@ header .spacer {
   border: 2px solid transparent;
 }
 .style-panel .swatch.active {
-  border-color: #fff;
+  border-color: var(--panel);
   outline: 2px solid var(--accent);
 }
 
@@ -331,7 +390,7 @@ header .spacer {
   resize: none;
   border: none;
   outline: 1px dashed var(--accent);
-  background: rgb(255 255 255 / 0.85);
+  background: var(--editor-bg);
   padding: 0;
   margin: 0;
   overflow: hidden;
@@ -339,9 +398,9 @@ header .spacer {
 }
 
 header button.agent {
-  border-color: #c4b5fd;
-  background: #f5f3ff;
-  color: #6d28d9;
+  border-color: var(--agent-line);
+  background: var(--agent-bg);
+  color: var(--agent-text);
 }
 
 /* An existing shape the agent just changed glows briefly. */
@@ -360,8 +419,8 @@ header button.agent {
   min-height: 0;
 }
 header button.on {
-  background: #e0e7ff;
-  border-color: #a5b4fc;
+  background: var(--selected);
+  border-color: var(--selected-line);
 }
 
 /* Shapes a hovered history entry touched. */
@@ -394,7 +453,7 @@ header button.on {
   flex: 1;
 }
 .preview-actions {
-  background: #eff6ff;
+  background: var(--info);
   font-size: 13px;
   flex-wrap: wrap;
 }
@@ -416,18 +475,18 @@ header button.on {
   cursor: pointer;
 }
 .history li:hover {
-  background: #f5f5f4;
+  background: var(--hover);
 }
 .history li.current {
-  background: #e0e7ff;
+  background: var(--selected);
 }
 .history li .who {
   width: 14px;
   text-align: center;
-  color: #2563eb;
+  color: var(--human);
 }
 .history li.agent .who {
-  color: #7c3aed;
+  color: var(--agent);
 }
 .history li .title {
   font-size: 13px;
@@ -444,7 +503,7 @@ header button.on {
 }
 
 .canvas.past {
-  background-color: #f5f3ee;
+  background-color: var(--past);
 }
 .past-banner {
   position: absolute;

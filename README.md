@@ -18,8 +18,8 @@ answer, circle what's unclear and ask about it.
 
 - **You both draw.** Sketch a rough idea and the agent turns it into a clean design. Change what it
   drew and it picks up your edits on its next turn.
-- **Live, and laid out for you.** Frames, arrows, tables and notes appear in your browser as the
-  agent draws them, already arranged.
+- **Live, and laid out for you.** Sketched screens, flows, timelines and charts appear in your
+  browser as the agent draws them, already arranged.
 - **Point instead of describe.** Circle, cross out, underline, move or sketch on the board, then
   ask in chat. The agent knows what you marked: a loop around a step reads as `circles <that step>`.
 - **Who did what.** Every change is kept. Hover one to see what it touched, replay how the idea
@@ -91,6 +91,7 @@ Then ask your agent to explain something on the board. It will:
   instead)
 
 The "✦ Claude changed this · Undo" button (named after your agent) rejects its latest change.
+The ☾ / ☀ button switches between dark and light; until you pick one, Libreta follows your system.
 
 **History** (top right) lists who did what, newest first:
 
@@ -143,6 +144,7 @@ npm run check          # type-check
   - `lint.ts`, `view.ts`, `ink.ts`: what the agent reads
   - `render.ts`: SVG
   - `diagram.ts`: ELK auto-layout
+  - `ui.ts`, `icons.ts`: screens, UI controls and icons for sketching interfaces
 - `src/server`: the HTTP API for the CLI, the WebSocket for browsers, the library on disk
 - `src/cli`: the `libreta` command
 - `src/web`: the React app
@@ -155,4 +157,8 @@ npm run check          # type-check
 ## Credits
 
 The hand-drawn font is [Shantell Sans](https://github.com/arrowtype/shantell-sans) by Shantell
-Martin and Arrow Type, under the SIL Open Font License (`assets/fonts/OFL.txt`).
+Martin and Arrow Type, under the SIL Open Font License (`assets/fonts/OFL.txt`). The monospace font
+is [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), also under the SIL Open Font
+License (`assets/fonts/OFL-JetBrainsMono.txt`). Icons come from [Lucide](https://lucide.dev) (ISC)
+and brand logos from [Simple Icons](https://simpleicons.org) (CC0); `node scripts/icons.ts` rebuilds
+the set.

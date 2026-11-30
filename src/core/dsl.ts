@@ -15,14 +15,19 @@
 
 import { parseOps, type Op } from './ops.ts'
 import { didYouMean } from './suggest.ts'
+import { CONTROL_NAMES } from './ui.ts'
 
 const KINDS = ['box', 'ellipse', 'diamond', 'text', 'sticky', 'frame']
+// Shorthands: `group` is an invisible frame, `screen` a device frame, the controls are boxes.
+const SPECIAL = ['group', 'screen', ...CONTROL_NAMES]
+const COMMANDS = [...KINDS, ...SPECIAL, 'table', 'connect', 'update', 'move', 'delete']
 const COLORS = ['black', 'grey', 'blue', 'violet', 'green', 'yellow', 'orange', 'red', 'pink']
 const STROKES = ['solid', 'dashed', 'dotted']
 const LINKS: Record<string, string> = { '->': 'end', '<->': 'both', '--': 'none' }
 const KEYS = [
   'in', 'after', 'before', 'right-of', 'left-of', 'above', 'below', 'near', 'gap', 'align', 'at', 'by',
-  'w', 'h', 'text', 'color', 'fill', 'stroke', 'size', 'layout', 'spacing', 'cols', 'heads', 'from', 'to',
+  'w', 'h', 'text', 'color', 'fill', 'stroke', 'size', 'layout', 'spacing', 'cols', 'heads', 'from', 'to', 'route',
+  'device', 'url', 'ui', 'icon', 'font',
 ]
 const IGNORED = ['pinned', 'by=human', 'by=agent'] // annotations the read view prints
 
@@ -103,12 +108,15 @@ function parseLine(tokens: string[]): Record<string, unknown>[] {
   const op: Record<string, unknown> = {}
   let args = rest
   if (KINDS.includes(head)) Object.assign(op, { op: 'create', kind: head })
+  else if (head === 'group') Object.assign(op, { op: 'create', kind: 'frame', group: true })
+  else if (head === 'screen') Object.assign(op, { op: 'create', kind: 'frame', device: 'phone' })
+  else if (SPECIAL.includes(head)) Object.assign(op, { op: 'create', kind: 'box', ui: head })
   else if (head === 'update' || head === 'move') {
     if (!rest[0]) throw new Error(`${head} needs a shape id`)
     Object.assign(op, { op: head, id: rest[0] })
     args = rest.slice(1)
-  } else if (head === 'connect' || LINKS[tokens[1]]) {
-    // connect [id] a -> b   or the shorthand   a -> b
+  } else if (head === 'connect' || LINKS[tokens[1]] || LINKS[tokens[2]]) {
+    // connect [id] a -> b, or the shorthands a -> b and (as `libreta read` prints it) id a -> b
     args = head === 'connect' ? rest : tokens
     if (args[2] && LINKS[args[2]] && !LINKS[args[1]]) {
       op.id = args[0]
@@ -120,7 +128,7 @@ function parseLine(tokens: string[]): Record<string, unknown>[] {
     if (link !== '->') op.heads = LINKS[link]
     args = args.slice(3)
   } else {
-    throw new Error(`unknown command "${head}" — start a line with a shape kind (${KINDS.join(', ')}), table, connect, update, move or delete${didYouMean(head, [...KINDS, 'table', 'connect', 'update', 'move', 'delete'])}`)
+    throw new Error(`unknown command "${head}" — start a line with a shape (${[...KINDS, ...SPECIAL].join(', ')}), table, connect, update, move or delete${didYouMean(head, COMMANDS)}`)
   }
 
   for (let i = 0; i < args.length; i++) {
@@ -139,6 +147,8 @@ function parseLine(tokens: string[]): Record<string, unknown>[] {
     if (token === 'fit' && op.op === 'update') op.fit = true
     else if (COLORS.includes(token)) op.color = token
     else if (STROKES.includes(token)) op.stroke = token
+    else if (token === 'straight') op.route = 'straight'
+    else if (token === 'on' || token === 'off') op.fill = token === 'on' ? 'solid' : 'none' // toggles and checkboxes
     else if (token === 'in' && args[i + 1]) op.in = args[++i] === 'none' ? null : args[i]
     else if (token.includes('=')) {
       const at = token.indexOf('=')

@@ -1,6 +1,8 @@
 // The board document. Shapes carry meaning (ids, parent frame, layout intent, author),
 // and arrows only reference the shapes they connect: their path is computed when drawn.
 
+import type { Control, Device } from './ui.ts'
+
 export type Kind = 'box' | 'ellipse' | 'diamond' | 'text' | 'sticky' | 'frame' | 'arrow' | 'pen'
 export type Color = 'black' | 'grey' | 'blue' | 'violet' | 'green' | 'yellow' | 'orange' | 'red' | 'pink'
 export type Fill = 'none' | 'light' | 'solid'
@@ -37,10 +39,23 @@ export interface Shape {
   layout?: Layout
   spacing?: number
   cols?: number
+  /** Frames: a group lays out its children and draws nothing (no box, title or padding). */
+  group?: boolean
+  /** Frames: a screen, drawn as this device, with a web address for a desktop browser. */
+  device?: Device
+  url?: string
+  /** Boxes: drawn as this control (button, input, toggle, ...). */
+  ui?: Control
+  /** An icon in front of the text (see icons.ts), e.g. "bell". */
+  icon?: string
+  /** 'mono' sets the text in a monospace font (code, payloads). Default: the hand-drawn font. */
+  font?: 'mono'
   /** Arrows. */
   from?: End
   to?: End
   heads?: Heads
+  /** Arrows: 'straight' goes straight through whatever is in the way (default: routes around it). */
+  route?: 'straight'
   /** Pen strokes: [x, y, pressure] relative to the shape's x/y. */
   points?: number[][]
   /** Who created the shape. */

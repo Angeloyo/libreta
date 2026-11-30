@@ -5,6 +5,7 @@ import { round10, type Point } from './geometry.ts'
 import { childrenOf, getShape, type Board, type Change, type Changeset, type End, type Rect, type Shape } from './model.ts'
 import { penMeaning } from './ink.ts'
 import type { Problem } from './lint.ts'
+import { CONTROLS } from './ui.ts'
 
 export type Detail = 'outline' | 'normal' | 'full'
 
@@ -29,22 +30,36 @@ export function arrowLink(s: Shape): string {
 
 const DEFAULT_COLOR: Record<string, string> = { sticky: 'yellow', frame: 'grey' }
 
+/** What a shape is called in the line format: its kind, or `group`, `screen` or its control. */
+export function kindName(s: Shape): string {
+  if (s.kind === 'frame') return s.group ? 'group' : s.device ? 'screen' : 'frame'
+  return s.ui ?? s.kind
+}
+
 /**
  * One line describing a shape, e.g. `box api "API Gateway" (560,140 240x80) blue`.
- * With the board, pen strokes say what they mark ("circles web").
+ * With the board, pen strokes say what they mark ("circles web"). Defaults are left out.
  */
 export function describe(s: Shape, opts: { detail?: Detail; withParent?: boolean; board?: Board } = {}): string {
   const detail = opts.detail ?? 'normal'
+  const control = s.ui ? CONTROLS[s.ui] : undefined
   const parts: string[] =
-    s.kind === 'arrow' ? [s.id, arrowLink(s)] : [s.kind, s.id]
+    s.kind === 'arrow' ? [s.id, arrowLink(s)] : [kindName(s), s.id]
   if (s.text) parts.push(q(s.text))
   if (s.kind !== 'arrow' && detail !== 'outline') parts.push(box(s))
-  if (s.color !== (DEFAULT_COLOR[s.kind] ?? 'black')) parts.push(s.color)
-  if (s.fill !== 'none') parts.push(`fill=${s.fill}`)
+  if (s.color !== (control?.color ?? DEFAULT_COLOR[s.kind] ?? 'black')) parts.push(s.color)
+  if (s.ui === 'toggle' || s.ui === 'checkbox') {
+    if (s.fill === 'solid') parts.push('on')
+  } else if (s.fill !== (control?.fill ?? 'none')) parts.push(`fill=${s.fill}`)
   if (s.stroke !== 'solid') parts.push(s.stroke)
-  if (s.size !== 'm') parts.push(`size=${s.size}`)
-  if (s.kind === 'frame' && s.layout && s.layout !== 'none') {
-    parts.push(`layout=${s.layout}`)
+  if (s.size !== (control?.size ?? 'm')) parts.push(`size=${s.size}`)
+  if (s.route) parts.push(s.route)
+  if (s.icon) parts.push(`icon=${s.icon}`)
+  if (s.font) parts.push(`font=${s.font}`)
+  if (s.device) parts.push(`device=${s.device}`)
+  if (s.url) parts.push(`url=${q(s.url)}`)
+  if (s.kind === 'frame') {
+    if (s.layout && s.layout !== (s.device ? 'col' : 'none')) parts.push(`layout=${s.layout}`)
     if (s.spacing !== undefined) parts.push(`spacing=${s.spacing}`)
     if (s.cols !== undefined) parts.push(`cols=${s.cols}`)
   }
@@ -194,7 +209,7 @@ function describeUpdate(c: Change, board: Board): string | undefined {
     const to = size(a.w ?? now?.w, a.h ?? now?.h)
     if (from !== to) parts.push(`resized ${from} → ${to}`)
   }
-  for (const k of ['color', 'fill', 'stroke', 'size', 'layout', 'spacing', 'cols', 'heads']) {
+  for (const k of ['color', 'fill', 'stroke', 'size', 'layout', 'spacing', 'cols', 'heads', 'route', 'device', 'url', 'ui', 'icon', 'font']) {
     if (changed(k)) parts.push(`${k} ${b[k] ?? 'default'} → ${a[k] ?? 'default'}`)
   }
   if ((changed('from') || changed('to')) && now) parts.push(`now ${arrowLink(now)}`)
@@ -226,7 +241,7 @@ export function summarize(board: Board, changesets: Changeset[], limit = 12): st
     }
     else if (c.type === 'remove') {
       const s = c.before as Shape
-      lines.push(`- ${s.kind === 'arrow' ? `arrow ${s.id} ${arrowLink(s)}` : `${s.kind} ${s.id}${s.text ? ' ' + q(s.text) : ''}`}`)
+      lines.push(`- ${s.kind === 'arrow' ? `arrow ${s.id} ${arrowLink(s)}` : `${kindName(s)} ${s.id}${s.text ? ' ' + q(s.text) : ''}`}`)
     } else {
       const s = getShape(board, c.id)
       const keys = Object.keys(c.after ?? {})

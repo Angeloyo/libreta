@@ -54,7 +54,7 @@ export function lint(board: Board): Problem[] {
 
   // Characters the font can't draw show up as blank space.
   for (const s of board.shapes) {
-    const missing = missingGlyphs(s.text)
+    const missing = missingGlyphs(s.text, s.font === 'mono')
     if (missing.length) problems.push({ ids: [s.id], message: `${s.id} uses characters the board's font can't draw (${missing.join(' ')}) — they show as blank; use plain text` })
   }
 
@@ -70,7 +70,7 @@ export function lint(board: Board): Problem[] {
     }
     const name = `${arrow.id} (${endId(arrow.from) ?? 'point'} -> ${endId(arrow.to) ?? 'point'})`
     for (const s of solids) {
-      if (!ends.has(s.id) && pathHitsRect(route.points, inflate(s, -2))) {
+      if (!ends.has(s.id) && arrow.route !== 'straight' && pathHitsRect(route.points, inflate(s, -2))) {
         problems.push({ ids: [arrow.id, s.id], message: `arrow ${name} passes through ${s.id} — move a shape to clear the path` })
       }
       if (route.label && intersects(route.label, s, 2) && !contains(s, route.label)) {

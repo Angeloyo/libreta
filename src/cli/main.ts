@@ -34,6 +34,7 @@ drawing (board defaults to the one open in the browser)
   libreta undo [board]               undo your last change (or --rev <n>)
   libreta history [board]            who changed what, newest first              --limit <n>
   libreta guide                      how to draw well with libreta (read this first)
+  libreta icons                      the icons shapes can carry (icon=bell)
 
   libreta serve                      run the server in the foreground
 options: --agent <name> (default: $LIBRETA_AGENT, else "claude" inside Claude Code, else "agent")`
@@ -175,6 +176,12 @@ async function main(): Promise<void> {
       return call('GET', '/api/history', { board, limit: opt.limit })
     case 'guide':
       return call('GET', '/api/guide', {})
+    case 'icons': {
+      // Local: no server needed to list them.
+      const { ICON_NAMES, isBrand } = await import('../core/icons.ts')
+      const list = (names: string[]) => names.join(' ').replace(/(.{1,96})(\s|$)/g, '  $1\n').trimEnd()
+      return void console.log(`icons (icon=<name>), drawn in the shape's color:\n${list(ICON_NAMES.filter((n) => !isBrand(n)))}\n\nbrands:\n${list(ICON_NAMES.filter(isBrand))}`)
+    }
     default:
       fail(`unknown command "${command}"\n\n${HELP}`)
   }

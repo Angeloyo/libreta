@@ -1,5 +1,5 @@
 // Arrow paths are never stored: they're computed from the shapes an arrow connects.
-// Straight when the way is clear, otherwise the shortest elbow route around obstacles.
+// Straight when the way is clear (or when asked to be), otherwise the shortest elbow route around obstacles.
 
 import { boundaryPoint, center, inflate, intersects, pathHitsRect, pathLength, pointAlong, type Point } from './geometry.ts'
 import { getShape, isSolid, type Board, type End, type Rect, type Shape } from './model.ts'
@@ -67,7 +67,7 @@ export function routeArrow(board: Board, arrow: Shape): Route {
   const clear = (points: Point[]) => !obstacles.some((o) => pathHitsRect(points, o))
 
   let points = straight
-  if (a && b && !clear(straight)) {
+  if (a && b && arrow.route !== 'straight' && !clear(straight)) {
     const ends = [inflate(a, 1), inflate(b, 1)]
     const routes = elbowRoutes(a, b).filter((r) => clear(r) && !ends.some((e) => pathHitsRect(r, e)))
     routes.sort((r1, r2) => cost(r1) - cost(r2))

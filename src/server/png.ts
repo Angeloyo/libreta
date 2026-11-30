@@ -9,7 +9,7 @@ import type { Board, Rect } from '../core/model.ts'
 import { renderBoard } from '../core/render.ts'
 import { FONT_FAMILY } from '../core/text.ts'
 
-const FONTS = ['ShantellSans-Regular.ttf', 'ShantellSans-Bold.ttf'].map((f) => fileURLToPath(new URL(`../../assets/fonts/${f}`, import.meta.url)))
+const FONTS = ['ShantellSans-Regular.ttf', 'ShantellSans-Bold.ttf', 'JetBrainsMono.ttf'].map((f) => fileURLToPath(new URL(`../../assets/fonts/${f}`, import.meta.url)))
 const MAX_SIDE = 1600 // longest edge; keeps text readable and the image around 1–3k tokens
 
 export interface LookOptions {
