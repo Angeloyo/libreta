@@ -97,6 +97,8 @@ Then ask your agent to explain something on the board. It will:
 The "✦ Claude changed this · Undo" button (named after your agent) rejects its latest change.
 The ☾ / ☀ button switches between dark and light; until you pick one, Libreta follows your system.
 Paste (⌘V) or drop an image file to put it on the board; shapes you draw on it stay on it.
+The sidebar shows when each board was last edited and sorts them **Recent** first or **A–Z**. ⌘K searches
+board names; Enter opens the top match and Esc clears the search.
 
 **History** (top right) lists who did what, newest first:
 
@@ -125,6 +127,7 @@ Your agent can see the same list with `libreta history`.
 | ⌫ | delete |
 | ⌘Z / ⇧⌘Z | undo / redo |
 | ⌘V, drop a file | add an image |
+| ⌘K | search boards |
 | ⇧1 | fit to content |
 | space-drag, scroll | pan |
 | ⌘-scroll, pinch | zoom |
