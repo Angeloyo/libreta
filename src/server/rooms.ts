@@ -9,6 +9,7 @@ import { UserError } from './errors.ts'
 import type { Op } from '../core/ops.ts'
 import type { Presence } from '../core/view.ts'
 import { loadBoard, saveBoard } from './library.ts'
+import { broadcastLibrary } from './sockets.ts'
 
 export interface Room {
   path: string
@@ -99,7 +100,10 @@ export function broadcast(room: Room, message: object): void {
 
 function scheduleSave(room: Room): void {
   clearTimeout(room.saveTimer)
-  room.saveTimer = setTimeout(() => saveBoard(room.path, room.board), 300)
+  room.saveTimer = setTimeout(() => {
+    saveBoard(room.path, room.board)
+    broadcastLibrary()
+  }, 300)
 }
 
 export function flushAll(): void {

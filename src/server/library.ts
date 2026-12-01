@@ -31,6 +31,14 @@ export function cleanPath(path: string): string {
 
 const fileOf = (path: string) => join(HOME, path + EXT)
 
+function lastEdit(file: string, mtime: number): number {
+  try {
+    return (JSON.parse(readFileSync(file, 'utf8')) as Board).log?.at(-1)?.at ?? mtime
+  } catch {
+    return mtime
+  }
+}
+
 export function tree(dir = HOME): Entry[] {
   if (!existsSync(dir)) return []
   const entries: Entry[] = []
@@ -40,7 +48,7 @@ export function tree(dir = HOME): Entry[] {
     const stat = statSync(full)
     const path = relative(HOME, full)
     if (stat.isDirectory()) entries.push({ type: 'folder', path, name, updated: stat.mtimeMs, children: tree(full) })
-    else if (name.endsWith(EXT)) entries.push({ type: 'board', path: path.slice(0, -EXT.length), name: name.slice(0, -EXT.length), updated: stat.mtimeMs })
+    else if (name.endsWith(EXT)) entries.push({ type: 'board', path: path.slice(0, -EXT.length), name: name.slice(0, -EXT.length), updated: lastEdit(full, stat.mtimeMs) })
   }
   return entries.sort((a, b) => (a.type === b.type ? 0 : a.type === 'folder' ? -1 : 1))
 }
