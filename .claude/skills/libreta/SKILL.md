@@ -13,8 +13,9 @@ that attach to shapes and route around them, and overlap checks.
 **The conversation stays in chat; the board is what you both look at.** Questions and answers go
 in chat, like always. The board shows the idea: you draw what you're explaining, and the human
 marks it up (circles, arrows, moves, quick sketches) to point at things or to sketch their own idea,
-then talks to you about it in chat. Don't ask or answer questions on the board with stickies, and
-don't hold a conversation there.
+then talks to you about it in chat. The one exception: a question the human writes on the board
+gets its answer on the board, right next to their note (see the loop). Don't ask your own questions
+on the board with stickies, and don't hold a conversation there.
 
 **Draw pictures, not tables.** The board exists because text doesn't work for this human, and a
 table is text in a grid. If your answer would be a table in chat, redrawing it on the board adds
@@ -33,9 +34,27 @@ and after. See "What to draw" below.
    did and make sure your change still makes sense.
 4. `libreta look` once at the end of a big change, and open the PNG it prints (it's an image) to
    check it reads well. Don't use screenshots to hunt for overlaps; `problems:` is exact.
-5. Then just answer and stop. **Don't watch the board**: the human edits at their own pace and
-   tells you when to look. Only if they ask you to react live ("watch the board", "tell me when I
-   change something") run `libreta wait "<board>"` in the background. It returns when they edit.
+5. **Keep watching while you work on a board together.** Run `libreta watch "<board>" 2>&1` under
+   Claude Code's Monitor tool, with the longest timeout (`timeout_ms: 1800000`, 30 minutes):
+   ```
+   Monitor({ command: 'libreta watch "Work/Checkout flow" 2>&1', description: 'edits on Work/Checkout flow', timeout_ms: 1800000 })
+   ```
+   Each time the human pauses for 5 s after editing, it prints one line, the same summary
+   `libreta changes` gives, and the line reaches you as a notification. Your own changes never
+   print, and a line counts as seen, so `libreta changes` won't repeat it. Start it once per board,
+   not once per turn. When the Monitor expires, start it again while you're still working together;
+   edits made in between arrive as its first line. The human sees "Claude · listening" in a corner of
+   the board while it runs. (Without a Monitor tool, run `libreta wait "<board>"` in the background
+   instead: it returns once, at their next edit.)
+6. **Act on each line**, then answer and stop:
+   - A question they wrote on the board ("why…?", "what if…?"): answer it on the board, as green
+     text right next to their note, not in chat: `text a-h3 "…" green w=280 right-of=h3`. One to
+     three sentences.
+   - Marks on your drawing (circles, crosses, arrows, moved or edited shapes): update the drawing if
+     that's what they're pointing at, or say in chat how you read it.
+   - While they're still annotating something (lines keep coming about the same shapes), never
+     delete, move or rewrite those shapes, theirs or yours. Add beside them, and wait for a pause.
+   - A line that needs nothing from you (they tidied up, moved a note): do nothing.
 
 **Name the board in every command**: `libreta read "Work/Checkout flow"`, `libreta apply
 "Work/Checkout flow" <<'EOF'`. Without a name, commands use the board open in the browser, and
@@ -277,7 +296,7 @@ How their edits reach you (from `libreta changes`, `libreta read`, and at the to
   circled or underlined means "this one". If unsure, say how you read it on the board.
 - `+ h7 h6 -> known`: they drew an arrow from their note to one of your shapes: the note is
   about that shape.
-- When their message says "this", "here" or "why does it…", look at what they just marked or
+- When their chat message says "this", "here" or "why does it…", look at what they just marked or
   selected: that's what they mean. Answer in chat, and update the drawing if the answer changes it.
 - `selection changed: nothing → [q1]`: they are pointing at q1 right now.
 - Shapes they create get ids `h1`, `h2`, …
