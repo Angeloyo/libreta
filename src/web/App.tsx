@@ -4,6 +4,7 @@ import type { Editor } from './canvas/editor.ts'
 import type { CanvasView } from './canvas/view.ts'
 import { Sidebar } from './Sidebar.tsx'
 import { HistoryPanel } from './HistoryPanel.tsx'
+import { AgentPill } from './AgentPill.tsx'
 import { agentLabel, connect, fromHash, openBoard, toggleHistory, undoAgent, useStore } from './store.ts'
 import { useTheme } from './theme.ts'
 
@@ -66,6 +67,7 @@ export function App() {
             <div className="empty">{state.path ? 'Loading…' : 'Pick a board on the left, or create one.'}</div>
           )}
           {state.historyOpen && state.board && <HistoryPanel state={state} onHover={(ids) => view.current?.highlight(ids)} />}
+          {state.board && state.agents && <AgentPill agents={state.agents} />}
         </div>
       </main>
     </div>

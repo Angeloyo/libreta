@@ -4,6 +4,7 @@
 
 import { spawn } from 'node:child_process'
 import { mkdirSync, openSync } from 'node:fs'
+import { get } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -30,7 +31,9 @@ drawing (board defaults to the one open in the browser)
   libreta diagram [board] <<'EOF'    lay out nodes + arrows automatically         --frame <id> --title "..." --direction right|down
                                      --below|--right|--left|--above <id> [--gap n]  --spacing compact|normal|loose  --size s|m|l|xl  --dry-run
   libreta look [board]               render a PNG and print its path              --scope ...  --no-badges
-  libreta wait [board]               block until the human edits (only if asked to watch live)  --timeout <seconds>
+  libreta watch [board]              one line each time the human pauses after editing, until stopped (run it under a Monitor)
+                                     --debounce <seconds> of quiet before a line (default 5)
+  libreta wait [board]               block until the human's next edit, once (watch is usually better)  --timeout <seconds>
   libreta undo [board]               undo your last change (or --rev <n>)
   libreta history [board]            who changed what, newest first              --limit <n>
   libreta guide                      how to draw well with libreta (read this first)
@@ -72,10 +75,11 @@ async function stdin(): Promise<string> {
   return Buffer.concat(chunks).toString('utf8')
 }
 
+const queryOf = (params: Record<string, string | undefined>) => new URLSearchParams(Object.entries(params).filter((e): e is [string, string] => e[1] !== undefined))
+
 async function request(method: 'GET' | 'POST', path: string, params: Record<string, string | undefined>, body?: string): Promise<Response> {
   await ensureServer()
-  const query = new URLSearchParams(Object.entries(params).filter((e): e is [string, string] => e[1] !== undefined))
-  return fetch(`${BASE}${path}?${query}`, { method, body })
+  return fetch(`${BASE}${path}?${queryOf(params)}`, { method, body })
 }
 
 function print(text: string): void {
@@ -103,6 +107,48 @@ async function waitForHuman(params: Record<string, string | undefined>, seconds:
   print(`no changes in ${seconds}s — run libreta wait again to keep waiting`)
 }
 
+/**
+ * `libreta watch`: prints each line the server streams (one per burst of the human's edits) as it
+ * arrives, until stopped. node:http rather than fetch, which gives up on a body quiet for 5 minutes.
+ * Its own messages go to stderr, so stdout carries only the human's edits.
+ */
+async function watch(params: Record<string, string | undefined>): Promise<void> {
+  await ensureServer()
+  let stopping = false
+  // Exits once stdout has drained, so a line that just arrived still gets out.
+  const end = (message: string, code: number) => {
+    if (stopping) return
+    stopping = true
+    if (message) process.stderr.write(`libreta watch: ${message}\n`)
+    process.exitCode = code
+    req.destroy()
+  }
+  const req = get(`${BASE}/api/watch?${queryOf(params)}`, (res) => {
+    res.setEncoding('utf8')
+    if (res.statusCode !== 200) {
+      let text = ''
+      res.on('data', (chunk: string) => (text += chunk))
+      res.on('end', () => end(text.trim(), 1))
+      return
+    }
+    // Under a Monitor every output line is a notification, so only say it started in a terminal.
+    const board = decodeURIComponent(String(res.headers['x-libreta-board']))
+    if (process.stderr.isTTY) process.stderr.write(`libreta watch: watching "${board}" · a line each time the human pauses for ${params.debounce ?? 5} s after editing\n`)
+    res.on('data', (chunk: string) => process.stdout.write(chunk))
+    // A complete response means the server ended the watch on purpose (its trailer says why);
+    // a cut-off one means the server itself went away.
+    res.on('close', () => {
+      const why = res.trailers['x-libreta-end']
+      if (res.complete) end(why ? decodeURIComponent(why) : 'the server ended the watch', 1)
+      else end(`lost the libreta server at ${BASE} (it stopped or restarted); run libreta watch again once it's back`, 1)
+    })
+  })
+  req.on('error', (e) => end(`lost the libreta server at ${BASE} (${e.message}); run libreta watch again once it's back`, 1))
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+    process.on(signal, () => end('', 0))
+  }
+}
+
 async function main(): Promise<void> {
   const { values: opt, positionals } = parseArgs({
     allowPositionals: true,
@@ -115,6 +161,7 @@ async function main(): Promise<void> {
       frame: { type: 'string' },
       title: { type: 'string' },
       timeout: { type: 'string' },
+      debounce: { type: 'string' },
       rev: { type: 'string' },
       limit: { type: 'string' },
       below: { type: 'string' },
@@ -168,6 +215,8 @@ async function main(): Promise<void> {
       }, await stdin())
     case 'look':
       return call('GET', '/api/look', { board, agent, scope: opt.scope, badges: opt['no-badges'] ? '0' : undefined })
+    case 'watch':
+      return watch({ board, agent, debounce: opt.debounce })
     case 'wait':
       return waitForHuman({ board, agent }, Number(opt.timeout ?? 600))
     case 'undo':

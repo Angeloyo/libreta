@@ -6,11 +6,11 @@ import { existsSync, readFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { extname, join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { applyOps, changes, diagram, guide, history, look, read, roomFor, undo, wait } from './agent.ts'
+import { applyOps, changes, diagram, guide, history, look, read, roomFor, undo, wait, watch } from './agent.ts'
 import { sendAsset, storeImage } from './assets.ts'
 import { UserError } from './errors.ts'
 import { cleanPath, createBoard, createFolder, findBoard, HOME, moveEntry, trashEntry, tree, treeText } from './library.ts'
-import { closeRoom, flushAll, renameRoom } from './rooms.ts'
+import { agentCall, closeRoom, flushAll, renameRoom, type Room } from './rooms.ts'
 import { broadcastLibrary, handleUpgrade, navigate } from './sockets.ts'
 
 export const PORT = Number(process.env.LIBRETA_PORT ?? 4747)
@@ -75,6 +75,40 @@ function library(action: string, body: { path?: string; to?: string; open?: bool
   return text
 }
 
+/** Runs an agent's call on its board, telling the browser what the agent is doing meanwhile. */
+async function asAgent<T>(q: URLSearchParams, kind: 'look' | 'draw', run: (room: Room) => T | Promise<T>): Promise<T> {
+  const room = roomFor(q.get('board'))
+  const done = agentCall(room, q.get('agent') ?? 'agent', q.get('dry') === '1' ? 'look' : kind)
+  try {
+    const out = await run(room)
+    done(true)
+    return out
+  } catch (e) {
+    done(false)
+    throw e
+  }
+}
+
+/**
+ * `libreta watch`: a response that stays open and gets one line per burst of the human's edits.
+ * If the watch has to end (the board was deleted), the reason goes in a trailer, not the lines.
+ */
+function streamWatch(q: URLSearchParams, res: ServerResponse): void {
+  const room = roomFor(q.get('board'))
+  const stop = watch(
+    room,
+    q,
+    (line) => res.write(line + '\n'),
+    (why) => {
+      res.addTrailers({ 'x-libreta-end': encodeURIComponent(why) })
+      res.end()
+    },
+  )
+  res.on('close', stop)
+  res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'x-libreta-board': encodeURIComponent(room.path), trailer: 'x-libreta-end' })
+  res.flushHeaders()
+}
+
 async function api(req: IncomingMessage, url: URL, res: ServerResponse): Promise<string | object | null> {
   const q = url.searchParams
   const route = `${req.method} ${url.pathname}`
@@ -87,12 +121,18 @@ async function api(req: IncomingMessage, url: URL, res: ServerResponse): Promise
   }
   if (route === 'POST /api/assets') return storeImage(await readBytes(req))
   if (route === 'POST /api/open') return open(roomFor(q.get('board')).path)
-  if (route === 'GET /api/read') return read(roomFor(q.get('board')), q)
-  if (route === 'GET /api/changes') return changes(roomFor(q.get('board')), q)
-  if (route === 'POST /api/apply') return applyOps(roomFor(q.get('board')), q, await readBody(req))
-  if (route === 'POST /api/diagram') return diagram(roomFor(q.get('board')), q, await readBody(req))
-  if (route === 'GET /api/look') return look(roomFor(q.get('board')), q)
-  if (route === 'POST /api/undo') return undo(roomFor(q.get('board')), q)
+  if (route === 'GET /api/read') return asAgent(q, 'look', (room) => read(room, q))
+  if (route === 'GET /api/changes') return asAgent(q, 'look', (room) => changes(room, q))
+  if (route === 'POST /api/apply') {
+    const body = await readBody(req)
+    return asAgent(q, 'draw', (room) => applyOps(room, q, body))
+  }
+  if (route === 'POST /api/diagram') {
+    const body = await readBody(req)
+    return asAgent(q, 'draw', (room) => diagram(room, q, body))
+  }
+  if (route === 'GET /api/look') return asAgent(q, 'look', (room) => look(room, q))
+  if (route === 'POST /api/undo') return asAgent(q, 'draw', (room) => undo(room, q))
   if (route === 'GET /api/history') return history(roomFor(q.get('board')), q)
   if (route === 'GET /api/wait') {
     const abort = new AbortController()
@@ -120,6 +160,7 @@ const server = createServer(async (req, res) => {
   if (!url.pathname.startsWith('/api/')) return serveStatic(url, res)
   if (req.method === 'GET' && url.pathname.startsWith('/api/assets/')) return sendAsset(url.pathname.slice('/api/assets/'.length), res)
   try {
+    if (req.method === 'GET' && url.pathname === '/api/watch') return streamWatch(url.searchParams, res)
     const out = await api(req, url, res)
     if (out === null) return void res.writeHead(204).end()
     const json = typeof out !== 'string'

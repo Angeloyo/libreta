@@ -1,15 +1,33 @@
 // Open boards live in memory as "rooms": the board, the browsers showing it, what the human
-// is looking at, and what each agent has already seen. The server is the source of truth.
+// is looking at, what each agent has already seen and is doing. The server is the source of truth.
 
 import type { WebSocket } from 'ws'
 import { apply, type ApplyContext, type ApplyResult } from '../core/apply.ts'
 import type { Author, Board, Changeset } from '../core/model.ts'
+import { debounce, type Debounce } from '../core/debounce.ts'
 import { historyEntry, restore, revert, type HistoryResult } from '../core/history.ts'
+import type { AgentStatus } from '../core/status.ts'
 import { UserError } from './errors.ts'
 import type { Op } from '../core/ops.ts'
-import type { Presence } from '../core/view.ts'
+import { humanChangesSince, type Presence } from '../core/view.ts'
 import { loadBoard, saveBoard } from './library.ts'
 import { broadcastLibrary } from './sockets.ts'
+
+/** A `libreta wait` or `libreta watch`: told about the human's edits once they pause. */
+export interface Listener {
+  agent: string
+  /** Poked by every human changeset; reports when it fires. */
+  quiet: Debounce
+  /** The board was deleted. */
+  gone(): void
+}
+
+/** What an agent did on a board while the server ran, for the browser's pill. */
+interface Activity {
+  /** Apply and diagram calls in flight. */
+  drawing: number
+  last?: AgentStatus['last']
+}
 
 export interface Room {
   path: string
@@ -18,8 +36,10 @@ export interface Room {
   presence?: Presence
   /** Per agent name: the selection it last heard about. (The rev it last saw lives in the board.) */
   seenSelection: Map<string, string[]>
-  /** Called after every human changeset (used by `libreta wait`). */
-  waiters: Set<(cs: Changeset) => void>
+  /** `libreta wait` and `libreta watch` calls, woken by every human changeset. */
+  listeners: Set<Listener>
+  /** Per agent name: what it's doing on this board. */
+  agents: Map<string, Activity>
   saveTimer?: ReturnType<typeof setTimeout>
 }
 
@@ -30,7 +50,7 @@ let active: string | undefined
 export function getRoom(path: string): Room {
   let room = rooms.get(path)
   if (!room) {
-    room = { path, board: loadBoard(path), clients: new Set(), seenSelection: new Map(), waiters: new Set() }
+    room = { path, board: loadBoard(path), clients: new Set(), seenSelection: new Map(), listeners: new Set(), agents: new Map() }
     rooms.set(path, room)
   }
   return room
@@ -44,14 +64,12 @@ export function setActive(path: string): void {
   active = path
 }
 
-/** Applies ops, then saves, broadcasts and wakes waiters. */
+/** Applies ops, then saves, broadcasts and wakes listeners. */
 export function applyToRoom(room: Room, ops: Op[], ctx: ApplyContext): ApplyResult {
   const result = apply(room.board, ops, ctx)
   if (!result.ok || !result.changeset) return result
   room.board = result.board
-  broadcast(room, syncMessage(room))
-  scheduleSave(room)
-  if (result.changeset.by === 'human') for (const wake of room.waiters) wake(result.changeset)
+  committed(room, result.changeset)
   return result
 }
 
@@ -70,10 +88,16 @@ export function restoreInRoom(room: Room, rev: number, by: Author, agent?: strin
 function commitResult(room: Room, result: HistoryResult): HistoryResult {
   if (!result.changeset) return result
   room.board = result.board
+  committed(room, result.changeset)
+  return result
+}
+
+function committed(room: Room, cs: Changeset): void {
   broadcast(room, syncMessage(room))
   scheduleSave(room)
-  if (result.changeset.by === 'human') for (const wake of room.waiters) wake(result.changeset)
-  return result
+  if (cs.by !== 'human') return
+  for (const listener of room.listeners) listener.quiet.poke()
+  broadcastAgents(room)
 }
 
 /** The last rev `agent` saw on this board (undefined: it never looked). */
@@ -81,10 +105,84 @@ export function seenBy(room: Room, agent: string): number | undefined {
   return room.board.seen?.[agent]
 }
 
+const unseenEdits = (room: Room, seen: number | undefined) => (seen === undefined ? 0 : humanChangesSince(room.board, seen, Infinity).length)
+
 export function markSeen(room: Room, agent: string, rev = room.board.rev): void {
-  if (room.board.seen?.[agent] === rev) return
+  const before = seenBy(room, agent)
+  if (before === rev) return
+  const edits = unseenEdits(room, before)
   room.board.seen = { ...room.board.seen, [agent]: rev }
   scheduleSave(room)
+  if (!edits) return
+  activity(room, agent).last = { what: 'saw', at: Date.now(), edits }
+  broadcastAgents(room)
+}
+
+function activity(room: Room, agent: string): Activity {
+  let a = room.agents.get(agent)
+  if (!a) room.agents.set(agent, (a = { drawing: 0 }))
+  return a
+}
+
+/**
+ * An agent's call on this board starts: 'look' (read, changes, look) or 'draw' (apply, diagram,
+ * undo). Returns the function that ends it, so the browser can say what the agent is doing.
+ */
+export function agentCall(room: Room, agent: string, kind: 'look' | 'draw'): (ok: boolean) => void {
+  const a = activity(room, agent)
+  const started = Date.now()
+  if (kind === 'draw') a.drawing++
+  broadcastAgents(room)
+  return (ok) => {
+    if (kind === 'draw') a.drawing--
+    if (kind === 'draw' && ok) a.last = { what: 'drew', at: Date.now() }
+    // A look that caught up on the human's edits already said so (markSeen); keep that.
+    else if (!a.last || a.last.at < started) a.last = { what: 'looked', at: Date.now() }
+    broadcastAgents(room)
+  }
+}
+
+/**
+ * Calls `report` each time the human pauses for `ms` after editing (each edit restarts the wait),
+ * starting with edits the agent hasn't seen yet. While it runs, the agent counts as listening.
+ * Returns the function that stops it.
+ */
+export function listen(room: Room, agent: string, ms: number, report: () => void, gone: () => void): () => void {
+  const listener: Listener = { agent, quiet: debounce(ms, report), gone }
+  room.listeners.add(listener)
+  activity(room, agent)
+  if (unseenEdits(room, seenBy(room, agent))) listener.quiet.poke()
+  broadcastAgents(room)
+  return () => {
+    listener.quiet.cancel()
+    if (room.listeners.delete(listener)) broadcastAgents(room)
+  }
+}
+
+/** The human asked to send their edits now: listeners report without waiting for the pause. */
+export function flushListeners(room: Room): void {
+  for (const listener of room.listeners) listener.quiet.flush()
+}
+
+export function agentsMessage(room: Room): { type: 'agents'; path: string; agents: AgentStatus[] } {
+  const agents = [...room.agents].map(([name, a]): AgentStatus => {
+    const mine = [...room.listeners].filter((l) => l.agent === name)
+    const due = Math.min(...mine.map((l) => l.quiet.due ?? Infinity))
+    return {
+      name,
+      listening: mine.length > 0,
+      due: Number.isFinite(due) ? due : undefined,
+      drawing: a.drawing > 0,
+      unseen: unseenEdits(room, seenBy(room, name)),
+      last: a.last,
+    }
+  })
+  return { type: 'agents', path: room.path, agents }
+}
+
+/** Tells the browsers showing this board what its agents are doing. */
+export function broadcastAgents(room: Room): void {
+  if (room.clients.size) broadcast(room, agentsMessage(room))
 }
 
 export function syncMessage(room: Room) {
@@ -131,6 +229,7 @@ export function closeRoom(path: string): void {
   for (const [p, room] of rooms) {
     if (p !== path && !p.startsWith(path + '/')) continue
     clearTimeout(room.saveTimer)
+    for (const listener of room.listeners) listener.gone()
     broadcast(room, { type: 'gone', path: p })
     rooms.delete(p)
     if (active === p) active = undefined

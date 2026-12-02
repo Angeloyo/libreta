@@ -7,7 +7,7 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import { parseOps } from '../core/ops.ts'
 import { tree } from './library.ts'
 import { historyEntry, oldestRev, shapesAt } from '../core/history.ts'
-import { applyToRoom, getRoom, restoreInRoom, revertInRoom, setActive, syncMessage, type Room } from './rooms.ts'
+import { agentsMessage, applyToRoom, flushListeners, getRoom, restoreInRoom, revertInRoom, setActive, syncMessage, type Room } from './rooms.ts'
 
 const wss = new WebSocketServer({ noServer: true })
 const sockets = new Set<WebSocket>()
@@ -21,6 +21,7 @@ type ClientMessage =
   | { type: 'history' }
   | { type: 'preview'; rev: number }
   | { type: 'restore'; rev: number }
+  | { type: 'flush' }
   | { type: 'presence'; view?: { x: number; y: number; w: number; h: number }; selection?: string[]; cursor?: [number, number] }
 
 export function handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
@@ -47,6 +48,7 @@ function onMessage(ws: WebSocket, msg: ClientMessage): void {
       setActive(room.path)
       lastActive = ws
       ws.send(JSON.stringify(syncMessage(room)))
+      ws.send(JSON.stringify(agentsMessage(room)))
       return
     }
     const room = roomOf.get(ws)
@@ -71,6 +73,8 @@ function onMessage(ws: WebSocket, msg: ClientMessage): void {
     } else if (msg.type === 'history') {
       const { board } = room
       ws.send(JSON.stringify({ type: 'history', path: room.path, oldest: oldestRev(board), entries: board.log.map((cs) => historyEntry(board, cs)) }))
+    } else if (msg.type === 'flush') {
+      flushListeners(room)
     } else if (msg.type === 'preview') {
       ws.send(JSON.stringify({ type: 'preview', path: room.path, rev: msg.rev, shapes: shapesAt(room.board, msg.rev) ?? null }))
     }

@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { mock, test } from 'node:test'
 import { apply, type ApplyContext } from './apply.ts'
 import { routeArrow } from './arrows.ts'
+import { debounce } from './debounce.ts'
 import { layoutDiagram } from './diagram.ts'
 import { parseDsl } from './dsl.ts'
 import { lint } from './lint.ts'
 import { emptyBoard, getShape, type Board } from './model.ts'
 import { restore, revert, shapesAt } from './history.ts'
 import { humanChangesSince, readView } from './view.ts'
+import { leadAgent, statusLine, type AgentStatus } from './status.ts'
 
 /** Applies line-format source, failing the test on any error. */
 function run(board: Board, source: string, ctx: Partial<ApplyContext> = {}): Board {
@@ -368,4 +370,53 @@ test('diagram: a loop back keeps the flow in the order it was written', async ()
   const board = apply(emptyBoard('t'), laid.ops, { by: 'agent' }).board
   assert.ok(shape(board, 'failed').x > shape(board, 'ok').x, 'the failure check comes after the 2xx check')
   assert.ok(shape(board, 'send').x < shape(board, 'ok').x)
+})
+
+test('debounce: fires once after a quiet period, and every poke restarts the wait', () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  try {
+    let fired = 0
+    const quiet = debounce(5000, () => fired++)
+    quiet.poke()
+    mock.timers.tick(4000)
+    quiet.poke() // an edit during the wait starts it again
+    assert.equal(quiet.due, Date.now() + 5000)
+    mock.timers.tick(4999)
+    assert.equal(fired, 0)
+    mock.timers.tick(1)
+    assert.equal(fired, 1)
+    assert.equal(quiet.due, undefined)
+    mock.timers.tick(60_000)
+    assert.equal(fired, 1, 'once per burst')
+
+    quiet.poke()
+    quiet.flush() // "send now"
+    assert.equal(fired, 2)
+    quiet.flush()
+    assert.equal(fired, 2, 'nothing pending, nothing sent')
+    quiet.poke()
+    quiet.cancel()
+    mock.timers.tick(10_000)
+    assert.equal(fired, 2)
+  } finally {
+    mock.timers.reset()
+  }
+})
+
+test('status: the pill line, from drawing down to idle', () => {
+  const now = 1_000_000
+  const a = (patch: Partial<AgentStatus>): AgentStatus => ({ name: 'claude', listening: false, drawing: false, unseen: 0, ...patch })
+  const line = (patch: Partial<AgentStatus>) => statusLine(a(patch), 'Claude', now)?.text
+  assert.equal(line({ drawing: true, unseen: 2 }), 'Claude is drawing…')
+  assert.equal(line({ last: { what: 'drew', at: now - 1000 } }), 'Claude is drawing…', 'briefly after a change lands')
+  assert.equal(line({ listening: true, unseen: 2, due: now + 2400 }), 'Claude sees your 2 edits in 3 s')
+  assert.equal(line({ unseen: 1, last: { what: 'looked', at: now - 5000 } }), "1 edit Claude hasn't seen yet")
+  assert.equal(line({ listening: true, last: { what: 'saw', at: now - 4000, edits: 1 } }), 'Claude saw your edit · 4 s ago')
+  assert.equal(line({ listening: true, last: { what: 'saw', at: now - 120_000, edits: 3 } }), 'Claude · listening', 'old news while listening')
+  assert.equal(line({ last: { what: 'saw', at: now - 120_000, edits: 3 } }), 'Claude saw your 3 edits · 2 min ago')
+  assert.equal(line({ listening: true }), 'Claude · listening')
+  assert.equal(line({ last: { what: 'drew', at: now - 7000 } }), 'Claude drew 7 s ago')
+  assert.equal(line({ unseen: 4, last: { what: 'looked', at: now - 2 * 3600_000 } }), undefined, 'an agent gone for hours drops out')
+  assert.equal(line({}), undefined)
+  assert.equal(leadAgent([a({ name: 'codex', last: { what: 'looked', at: now } }), a({ listening: true })])?.name, 'claude')
 })

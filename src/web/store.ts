@@ -6,6 +6,7 @@ import { apply } from '../core/apply.ts'
 import type { Board, Rect, Shape } from '../core/model.ts'
 import type { Op } from '../core/ops.ts'
 import type { HistoryEntry } from '../core/history.ts'
+import type { AgentStatus } from '../core/status.ts'
 import type { Entry } from '../server/library.ts'
 
 export interface State {
@@ -19,6 +20,8 @@ export interface State {
   /** The agent's most recent change, and its name, for the "undo" button. */
   agentRev?: number
   agentName?: string
+  /** What the agents working on this board are doing (listening, drawing, what they've seen). */
+  agents?: AgentStatus[]
   errors: string[]
   /** Who did what on this board, oldest first (loaded when the history panel opens). */
   history?: { oldest: number; entries: HistoryEntry[] }
@@ -61,6 +64,7 @@ type ServerMessage =
   | { type: 'applied'; rev: number; as: 'edit' | 'undo' | 'redo' }
   | { type: 'history'; path: string; oldest: number; entries: HistoryEntry[] }
   | { type: 'preview'; path: string; rev: number; shapes: Shape[] | null }
+  | { type: 'agents'; path: string; agents: AgentStatus[] }
 
 export function connect(): void {
   const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`
@@ -73,7 +77,7 @@ export function connect(): void {
     }
   }
   socket.onclose = () => {
-    set({ connected: false })
+    set({ connected: false, agents: undefined })
     setTimeout(connect, 1000)
   }
   socket.onmessage = (event) => {
@@ -98,6 +102,7 @@ export function connect(): void {
       location.hash = ''
       set({ path: undefined, board: undefined })
     } else if (msg.type === 'error') set({ errors: msg.errors })
+    else if (msg.type === 'agents' && msg.path === state.path) set({ agents: msg.agents })
     else if (msg.type === 'history' && msg.path === state.path) set({ history: { oldest: msg.oldest, entries: msg.entries } })
     else if (msg.type === 'preview' && msg.path === state.path && msg.rev === wantedPreview && state.board) {
       set({ preview: msg.shapes ? { rev: msg.rev, board: { ...state.board, rev: msg.rev, shapes: msg.shapes } } : undefined })
@@ -112,7 +117,7 @@ export function connect(): void {
 
 export function openBoard(path: string | undefined): void {
   if (path === state.path) return
-  set({ path, board: undefined, errors: [], agentRev: undefined, agentName: undefined, history: undefined, preview: undefined })
+  set({ path, board: undefined, errors: [], agentRev: undefined, agentName: undefined, agents: undefined, history: undefined, preview: undefined })
   wantedPreview = undefined
   presence = {}
   undoStack.length = redoStack.length = 0
@@ -147,6 +152,11 @@ export function redo(): void {
 
 /** How an agent's name shows in the UI: "claude" → "Claude". */
 export const agentLabel = (agent?: string) => (agent ? agent[0].toUpperCase() + agent.slice(1) : 'Agent')
+
+/** Tells a watching agent about the human's edits now, without waiting for them to pause. */
+export function sendEditsNow(): void {
+  send({ type: 'flush' })
+}
 
 /** Rejects the agent's latest change (sent as a human undo, so it can itself be undone). */
 export function undoAgent(rev: number): void {

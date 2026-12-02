@@ -90,11 +90,14 @@ Then ask your agent to explain something on the board. It will:
 - run `libreta read` to see the board, what you have selected, and what you changed
 - draw with `libreta diagram` (auto-laid-out graphs) or `libreta apply` (anything else)
 - check its work with `libreta look` (a PNG of the board)
-- check what you changed (`libreta changes`) at the start of each turn, so you can edit at your
-  own pace and just tell it when to look (ask it to "watch the board" if you want it to react live
-  instead)
+- keep `libreta watch` running while you work on a board together (Claude Code reads it with its
+  Monitor tool), so it hears about your edits a few seconds after you pause; a question you write on
+  the board gets its answer right next to it
+- check what you changed (`libreta changes`) at the start of each turn
 
 The "✦ Claude changed this · Undo" button (named after your agent) rejects its latest change.
+A small pill in the bottom-left corner says what your agent is doing on the board: listening, drawing,
+which of your edits it has seen, or when it will see them (**Send now** skips the wait).
 The ☾ / ☀ button switches between dark and light; until you pick one, Libreta follows your system.
 Paste (⌘V) or drop an image file to put it on the board; shapes you draw on it stay on it.
 The sidebar shows when each board was last edited and sorts them **Recent** first or **A–Z**. ⌘K searches
