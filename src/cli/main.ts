@@ -131,8 +131,9 @@ async function watch(params: Record<string, string | undefined>): Promise<void> 
       res.on('end', () => end(text.trim(), 1))
       return
     }
+    // Under a Monitor every output line is a notification, so only say it started in a terminal.
     const board = decodeURIComponent(String(res.headers['x-libreta-board']))
-    process.stderr.write(`libreta watch: watching "${board}" · a line each time the human pauses for ${params.debounce ?? 5} s after editing\n`)
+    if (process.stderr.isTTY) process.stderr.write(`libreta watch: watching "${board}" · a line each time the human pauses for ${params.debounce ?? 5} s after editing\n`)
     res.on('data', (chunk: string) => process.stdout.write(chunk))
     // A complete response means the server ended the watch on purpose (its trailer says why);
     // a cut-off one means the server itself went away.
