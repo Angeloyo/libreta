@@ -293,6 +293,6 @@ function whereIs(board: Board, s: Shape): string | undefined {
 }
 
 /** Human changesets after `rev`, summarized. */
-export function humanChangesSince(board: Board, rev: number): string[] {
-  return summarize(board, board.log.filter((cs) => cs.rev > rev && cs.by === 'human'))
+export function humanChangesSince(board: Board, rev: number, limit = 12): string[] {
+  return summarize(board, board.log.filter((cs) => cs.rev > rev && cs.by === 'human'), limit)
 }
