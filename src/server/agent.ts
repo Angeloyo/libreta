@@ -13,7 +13,7 @@ import { getShape, type Board, type Shape, type Size } from '../core/model.ts'
 import { parseOps, type Op } from '../core/ops.ts'
 import { historyEntry, oldestRev } from '../core/history.ts'
 import { humanChangesSince, humanLines, problemLines, readView, summarize, type Detail } from '../core/view.ts'
-import { activeBoard, allRooms, applyToRoom, getRoom, markSeen, revertInRoom, seenBy, type Room } from './rooms.ts'
+import { activeBoard, allRooms, applyToRoom, getRoom, listen, markSeen, revertInRoom, seenBy, type Room } from './rooms.ts'
 import { UserError } from './errors.ts'
 import { findBoard } from './library.ts'
 import { ASSETS, storeImages } from './assets.ts'
@@ -272,21 +272,38 @@ export function wait(room: Room, q: URLSearchParams, signal: AbortSignal): Promi
   if (humanChangesSince(room.board, seen).length) return Promise.resolve(report())
 
   return new Promise((resolve) => {
-    let quiet: ReturnType<typeof setTimeout> | undefined
     const finish = (text: string | null) => {
-      clearTimeout(quiet)
+      stop()
       clearTimeout(timer)
-      room.waiters.delete(wake)
       resolve(text)
     }
-    const wake = () => {
-      clearTimeout(quiet)
-      quiet = setTimeout(() => finish(report()), 2500)
-    }
+    const stop = listen(room, agent, 2500, () => finish(report()), () => finish(`"${room.path}" was moved to the trash`))
     const timer = setTimeout(() => finish(null), timeout)
-    room.waiters.add(wake)
     signal.addEventListener('abort', () => finish(null))
   })
+}
+
+/**
+ * `libreta watch`: each time the human pauses for `debounce` seconds after editing, one line with
+ * what `libreta changes` would say, starting with edits the agent hasn't seen yet. The agent's own
+ * edits never wake it, and a line marks those edits seen, so `libreta changes` won't repeat them.
+ * `send` gets each line, `end` the reason the watch stops early. Returns the function that stops it.
+ */
+export function watch(room: Room, q: URLSearchParams, send: (line: string) => void, end: (why: string) => void): () => void {
+  const agent = q.get('agent') ?? 'agent'
+  const seconds = Number(q.get('debounce') ?? 5)
+  if (!(seconds > 0 && seconds <= 3600)) throw new UserError(`--debounce takes seconds between 0 and 3600, e.g. --debounce 5 (got "${q.get('debounce')}")`)
+  if (seenBy(room, agent) === undefined) markSeen(room, agent)
+  const report = () => {
+    // Read the seen rev now, not at the start: the agent may have caught up since (read, changes,
+    // or its own apply), and then there's nothing left to say.
+    const seen = seenBy(room, agent)!
+    const lines = humanChangesSince(room.board, seen)
+    if (!lines.length) return
+    markSeen(room, agent)
+    send(`the human changed "${room.path}" (rev ${seen} → ${room.board.rev}): ${[...lines, selectionLine(room, agent)].join('; ')}`)
+  }
+  return listen(room, agent, seconds * 1000, report, () => end(`"${room.path}" was moved to the trash`))
 }
 
 const GUIDE = fileURLToPath(new URL('../../.claude/skills/libreta/SKILL.md', import.meta.url))
