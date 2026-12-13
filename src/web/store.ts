@@ -2,12 +2,16 @@
 // Edits are applied locally first (same engine as the server), then sent as ops.
 
 import { useSyncExternalStore } from 'react'
+import { agentLabel, agentStyle, type AgentStyle } from '../core/agents.ts'
 import { apply } from '../core/apply.ts'
+import type { HistoryEntry } from '../core/history.ts'
 import type { Board, Rect, Shape } from '../core/model.ts'
 import type { Op } from '../core/ops.ts'
-import type { HistoryEntry } from '../core/history.ts'
 import type { AgentStatus } from '../core/status.ts'
 import type { Entry } from '../server/library.ts'
+import type { Theme } from './theme.ts'
+
+export { agentLabel, agentStyle }
 
 export interface State {
   connected: boolean
@@ -17,7 +21,7 @@ export interface State {
   board?: Board
   /** Who made the latest change: lets the canvas animate the agent's work. */
   lastBy?: 'human' | 'agent'
-  /** The agent's most recent change, and its name, for the "undo" button. */
+  /** The agent's most recent change, and its name, for the "undo" button and highlight color. */
   agentRev?: number
   agentName?: string
   /** What the agents working on this board are doing (listening, drawing, what they've seen). */
@@ -33,6 +37,7 @@ export interface State {
 let state: State = { connected: false, library: [], errors: [], historyOpen: false }
 const listeners = new Set<() => void>()
 let socket: WebSocket | undefined
+let reconnectTimer: ReturnType<typeof setTimeout> | undefined
 /** What the human is looking at and has selected; sent to the server for the agent. */
 let presence: { view?: Rect; selection?: string[] } = {}
 
@@ -67,20 +72,26 @@ type ServerMessage =
   | { type: 'agents'; path: string; agents: AgentStatus[] }
 
 export function connect(): void {
+  if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return
+  clearTimeout(reconnectTimer)
   const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`
-  socket = new WebSocket(url)
-  socket.onopen = () => {
+  const ws = new WebSocket(url)
+  socket = ws
+  ws.onopen = () => {
+    if (socket !== ws) return
     set({ connected: true })
     if (state.path) {
       send({ type: 'open', path: state.path })
       send({ type: 'presence', ...presence })
     }
   }
-  socket.onclose = () => {
+  ws.onclose = () => {
+    if (socket !== ws) return
+    socket = undefined
     set({ connected: false, agents: undefined })
-    setTimeout(connect, 1000)
+    reconnectTimer = setTimeout(connect, 1000)
   }
-  socket.onmessage = (event) => {
+  ws.onmessage = (event) => {
     const msg = JSON.parse(event.data) as ServerMessage
     if (msg.type === 'library') set({ library: msg.tree })
     else if (msg.type === 'sync') {
@@ -100,19 +111,22 @@ export function connect(): void {
     } else if (msg.type === 'navigate') location.hash = toHash(msg.path)
     else if (msg.type === 'gone' && msg.path === state.path) {
       location.hash = ''
-      set({ path: undefined, board: undefined })
+      set({ path: undefined, board: undefined, agents: undefined, history: undefined, preview: undefined })
     } else if (msg.type === 'error') set({ errors: msg.errors })
     else if (msg.type === 'agents' && msg.path === state.path) set({ agents: msg.agents })
     else if (msg.type === 'history' && msg.path === state.path) set({ history: { oldest: msg.oldest, entries: msg.entries } })
     else if (msg.type === 'preview' && msg.path === state.path && msg.rev === wantedPreview && state.board) {
       set({ preview: msg.shapes ? { rev: msg.rev, board: { ...state.board, rev: msg.rev, shapes: msg.shapes } } : undefined })
     } else if (msg.type === 'applied') {
-      // Our own change landed: remember it so ⌘Z can undo it.
       if (msg.as === 'undo') redoStack.push(msg.rev)
       else undoStack.push(msg.rev)
       if (msg.as === 'edit') redoStack.length = 0
     }
   }
+}
+
+export function clearErrors(): void {
+  if (state.errors.length) set({ errors: [] })
 }
 
 export function openBoard(path: string | undefined): void {
@@ -127,6 +141,10 @@ export function openBoard(path: string | undefined): void {
 /** Applies a human edit locally right away, and sends it to the server. */
 export function edit(ops: Op[], label?: string): void {
   if (!state.board || !ops.length) return
+  if (!state.connected) {
+    set({ errors: ['Offline — waiting to reconnect before saving edits.'] })
+    return
+  }
   const result = apply(state.board, ops, { by: 'human', label })
   if (!result.ok) {
     set({ errors: result.errors })
@@ -150,17 +168,21 @@ export function redo(): void {
   if (rev !== undefined) send({ type: 'undo', rev, as: 'redo' })
 }
 
-/** How an agent's name shows in the UI: "claude" → "Claude". */
-export const agentLabel = (agent?: string) => (agent ? agent[0].toUpperCase() + agent.slice(1) : 'Agent')
-
-/** Tells a watching agent about the human's edits now, without waiting for them to pause. */
-export function sendEditsNow(): void {
-  send({ type: 'flush' })
+/** Tells a watching agent (or all watching agents) about the human's edits now. */
+export function sendEditsNow(agent?: string): void {
+  send({ type: 'flush', agent })
 }
 
 /** Rejects the agent's latest change (sent as a human undo, so it can itself be undone). */
 export function undoAgent(rev: number): void {
   send({ type: 'undo', rev, as: 'edit' })
+}
+
+/** CSS custom properties carrying a specific agent's light/dark identity colors. */
+export function agentCssVars(agent: string | undefined, theme: Theme): Record<string, string> {
+  const s: AgentStyle = agentStyle(agent)
+  const palette = theme === 'dark' ? s.dark : s.light
+  return { '--a-ink': palette.ink, '--a-bg': palette.bg, '--a-line': palette.line }
 }
 
 // ---- History ----

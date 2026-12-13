@@ -183,7 +183,7 @@ export class CanvasView {
   }
 }
 
-/** A brief violet glow on a shape the agent changed, so the human sees what it touched. */
+/** A brief highlight on a shape an agent just changed, so the human sees what it touched. */
 function glow(el: SVGGElement): void {
   el.classList.remove('touched')
   void el.getBoundingClientRect() // restart the animation if it's already running
@@ -193,10 +193,8 @@ function glow(el: SVGGElement): void {
 
 /** Everything that affects how a shape looks. Arrows also depend on the shapes at their ends. */
 function renderKey(board: Board, shape: Shape): string {
-  if (shape.layout === 'table') return JSON.stringify([shape, board.shapes.filter((c) => c.parent === shape.id)]) // it draws its cells' grid
   if (shape.kind !== 'arrow') return JSON.stringify(shape)
   const ends = [shape.from, shape.to].map((e) => (e && 'id' in e ? getShape(board, e.id) : e))
-  // Arrows route around other shapes too, so any geometry change can move them.
   const geometry = board.shapes.map((s) => (s.kind === 'arrow' ? '' : `${s.x},${s.y},${s.w},${s.h}`)).join(';')
   return JSON.stringify([shape, ends]) + geometry
 }

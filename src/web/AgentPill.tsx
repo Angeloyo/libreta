@@ -1,37 +1,56 @@
-// What the agent is doing on this board, in one quiet line in a corner: listening, drawing, what it
-// has seen of your edits, or when it will see them (with a way to send them right away).
+// Live presence for every active agent on this board: listening, drawing, what it has seen of
+// your edits, or when it will receive them (with a per-agent "Send now" shortcut).
 
-import { useEffect, useReducer } from 'react'
-import { leadAgent, statusLine, type AgentStatus } from '../core/status.ts'
-import { agentLabel, sendEditsNow } from './store.ts'
+import { useEffect, useReducer, type CSSProperties } from 'react'
+import { activeAgents, statusLine, type AgentStatus } from '../core/status.ts'
+import { agentCssVars, agentStyle, sendEditsNow } from './store.ts'
+import type { Theme } from './theme.ts'
 
-export function AgentPill({ agents }: { agents: AgentStatus[] }) {
-  // "4 s ago" and "in 3 s" move on by themselves: redraw every second.
+export function AgentPill({ agents, theme }: { agents: AgentStatus[]; theme: Theme }) {
+  // "4 s ago" and "in 3 s" update every second.
   const [, tick] = useReducer((n: number) => n + 1, 0)
   useEffect(() => {
     const timer = setInterval(tick, 1000)
     return () => clearInterval(timer)
   }, [])
 
-  const agent = leadAgent(agents)
-  const who = agentLabel(agent?.name)
-  const line = agent && statusLine(agent, who, Date.now())
-  if (!agent || !line) return null
-  const live = agent.listening || line.kind === 'drawing'
-  const title = agent.listening
-    ? `${who} is watching this board: it hears about your edits once you pause`
-    : line.kind === 'unseen'
-      ? `${who} sees them the next time it looks at the board`
-      : undefined
+  const now = Date.now()
+  const items = activeAgents(agents, now)
+    .map((agent) => {
+      const style = agentStyle(agent.name)
+      const line = statusLine(agent, style.label, now)
+      return line ? { agent, style, line } : undefined
+    })
+    .filter((x): x is NonNullable<typeof x> => !!x)
+
+  if (!items.length) return null
+
   return (
-    <div className={`agent-pill ${line.kind}`} title={title}>
-      <span className={live ? 'pip live' : 'pip'} />
-      <span>{line.text}</span>
-      {line.kind === 'due' && (
-        <button onClick={sendEditsNow} title={`Tell ${who} now instead of waiting for you to pause`}>
-          Send now
-        </button>
-      )}
+    <div className="agent-dock" aria-live="polite">
+      {items.map(({ agent, style, line }) => {
+        const live = agent.listening || line.kind === 'drawing'
+        const title = agent.listening
+          ? `${style.label} is watching this board and receives your edits after a pause`
+          : line.kind === 'unseen'
+            ? `${style.label} sees these edits the next time it reads the board`
+            : undefined
+        return (
+          <div
+            key={agent.name}
+            className={`agent-pill ${line.kind}`}
+            style={agentCssVars(agent.name, theme) as CSSProperties}
+            title={title}
+          >
+            <span className={live ? 'pip live' : 'pip'} />
+            <span className="pill-text">{line.text}</span>
+            {line.kind === 'due' && (
+              <button onClick={() => sendEditsNow(agent.name)} title={`Send edits to ${style.label} now`}>
+                Send now
+              </button>
+            )}
+          </div>
+        )
+      })}
     </div>
   )
 }

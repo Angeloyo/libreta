@@ -6,13 +6,14 @@ import { center, inflate, type Point } from '../../core/geometry.ts'
 import { descendants, moveTo, placeInFreeSpot, resizeImage } from '../../core/layout.ts'
 import { childrenOf, getShape, imageFit, nextId, type Board, type Kind, type Rect, type Shape } from '../../core/model.ts'
 import type { Op } from '../../core/ops.ts'
-import { FONT_FAMILY, fontSizeOf, LINE_HEIGHT, textArea, textWidth } from '../../core/text.ts'
+import { FONT_FAMILY, FONT_FAMILY_MONO, fontSizeOf, LINE_HEIGHT, textArea, textWidth } from '../../core/text.ts'
+import { zoomAt } from './camera.ts'
 import { containerAt, shapeAt, shapesIn } from './hit.ts'
 import { redo, undo, uploadImage } from '../store.ts'
 import type { CanvasView } from './view.ts'
 
 export type Tool = 'select' | 'hand' | 'box' | 'ellipse' | 'diamond' | 'arrow' | 'text' | 'sticky' | 'frame' | 'pen'
-export type StylePatch = Partial<Pick<Shape, 'color' | 'fill' | 'stroke' | 'size'>>
+export type StylePatch = Partial<Pick<Shape, 'color' | 'fill' | 'stroke' | 'size' | 'radius'>> & { font?: 'hand' | 'mono' }
 
 export const SHORTCUTS: Record<string, Tool> = { v: 'select', h: 'hand', r: 'box', o: 'ellipse', d: 'diamond', a: 'arrow', t: 'text', n: 'sticky', f: 'frame', p: 'pen' }
 const SVG = 'http://www.w3.org/2000/svg'
@@ -106,8 +107,83 @@ export class Editor {
   }
 
   style(patch: StylePatch): void {
-    const ops: Op[] = this.selection.map((id) => ({ op: 'update', id, ...patch }) as Op)
+    const shapes = this.selectedShapes()
+    const ops: Op[] = shapes
+      .map((s) => {
+        const next: Record<string, unknown> = { op: 'update', id: s.id }
+        if (patch.color !== undefined && s.kind !== 'image') next.color = patch.color
+        if (patch.fill !== undefined && (s.kind === 'box' || s.kind === 'ellipse' || s.kind === 'diamond')) next.fill = patch.fill
+        if (patch.stroke !== undefined && s.kind !== 'text' && s.kind !== 'sticky' && s.kind !== 'pen' && s.kind !== 'image') next.stroke = patch.stroke
+        if (patch.size !== undefined && s.kind !== 'image') next.size = patch.size
+        if (patch.radius !== undefined && s.kind === 'box') next.radius = patch.radius
+        if (patch.font !== undefined && s.kind !== 'arrow' && s.kind !== 'pen' && s.kind !== 'frame' && s.kind !== 'image') next.font = patch.font
+        return Object.keys(next).length > 2 ? (next as Op) : undefined
+      })
+      .filter((o): o is Op => !!o)
     this.edit(ops, 'style')
+  }
+
+  duplicateSelection(): void {
+    const board = this.board()
+    if (!board || !this.selection.length) return
+    const roots = topLevel(board, this.selection)
+    const scratch: Board = { ...board, shapes: [...board.shapes] }
+    const ops: Op[] = []
+    const newIds: string[] = []
+    const OFFSET = 24
+    const cloneTree = (s: Shape, parent?: string) => {
+      if (s.kind === 'arrow') return
+      const id = nextId(scratch, 'h')
+      scratch.shapes.push({ ...s, id })
+      if (!parent) newIds.push(id)
+      const op: Record<string, unknown> = {
+        op: 'create',
+        kind: s.kind,
+        id,
+        color: s.color,
+        fill: s.fill,
+        stroke: s.stroke,
+        size: s.size,
+      }
+      if (s.text) op.text = s.text
+      if (s.src) op.src = s.src
+      if (s.icon) op.icon = s.icon
+      if (s.font) op.font = s.font
+      if (s.radius) op.radius = s.radius
+      if (s.group) op.group = true
+      if (s.layout && s.layout !== 'none') op.layout = s.layout
+      if (s.spacing !== undefined) op.spacing = s.spacing
+      if (s.cols !== undefined) op.cols = s.cols
+      if (parent) op.in = parent
+      else if (s.parent && getShape(board, s.parent)?.layout === 'none') op.in = s.parent
+      if (s.kind === 'pen') {
+        op.points = (s.points ?? []).map(([x, y, p]) => [Math.round(s.x + x + OFFSET), Math.round(s.y + y + OFFSET), p ?? 0.5])
+      } else {
+        const parentObj = op.in ? getShape(scratch, op.in as string) : undefined
+        const arranged = parentObj?.layout && parentObj.layout !== 'none'
+        if (!arranged) op.at = [Math.round(s.x + OFFSET), Math.round(s.y + OFFSET)]
+        if (!s.auto || s.kind === 'frame') {
+          if (s.w) op.w = Math.round(s.w)
+          if (s.h) op.h = Math.round(s.h)
+        } else if (s.auto === 'height') {
+          op.w = Math.round(s.w)
+        }
+      }
+      ops.push(op as Op)
+      for (const child of childrenOf(board, s.id)) cloneTree(child, id)
+    }
+    for (const id of roots) {
+      const s = getShape(board, id)
+      if (s) cloneTree(s)
+    }
+    if (!ops.length) return
+    this.edit(ops, 'duplicate')
+    this.select(newIds)
+  }
+
+  destroy(): void {
+    this.textarea?.remove()
+    this.textarea = undefined
   }
 
   deleteSelection(): void {
@@ -319,6 +395,21 @@ export class Editor {
       e.preventDefault()
       if (e.shiftKey) redo()
       else undo()
+    } else if (mod && e.key.toLowerCase() === 'd') {
+      e.preventDefault()
+      this.duplicateSelection()
+    } else if (mod && (e.key === '=' || e.key === '+')) {
+      e.preventDefault()
+      const { w, h } = this.view.size
+      this.view.setCamera(zoomAt(this.view.cam, 1.25, w / 2, h / 2))
+    } else if (mod && e.key === '-') {
+      e.preventDefault()
+      const { w, h } = this.view.size
+      this.view.setCamera(zoomAt(this.view.cam, 0.8, w / 2, h / 2))
+    } else if (mod && e.key === '0') {
+      e.preventDefault()
+      const { w, h } = this.view.size
+      this.view.setCamera(zoomAt(this.view.cam, 1 / this.view.cam.zoom, w / 2, h / 2))
     } else if (e.key === 'Backspace' || e.key === 'Delete') this.deleteSelection()
     else if (e.key.startsWith('Arrow') && this.selection.length) {
       e.preventDefault()
@@ -363,7 +454,7 @@ export class Editor {
       top: `${(area.y - cam.y) * cam.zoom}px`,
       width: `${Math.max(area.w, 60) * cam.zoom}px`,
       height: `${Math.max(area.h, size * LINE_HEIGHT) * cam.zoom}px`,
-      fontFamily: FONT_FAMILY,
+      fontFamily: shape?.font === 'mono' ? FONT_FAMILY_MONO : FONT_FAMILY,
       fontSize: `${size * cam.zoom}px`,
       lineHeight: String(LINE_HEIGHT),
       textAlign: !shape || shape.kind === 'text' || shape.kind === 'frame' ? 'left' : 'center',

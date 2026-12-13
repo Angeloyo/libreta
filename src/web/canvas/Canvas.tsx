@@ -14,13 +14,15 @@ interface Props {
   lastBy?: 'human' | 'agent'
   /** Showing the past (history): no editing. Stepping forward one rev animates like a replay. */
   readOnly?: boolean
+  onExitPreview?: () => void
+  onRestorePreview?: () => void
   /** Filled with the canvas and its editor, for the toolbar and buttons outside it. */
   view: RefObject<CanvasView | undefined>
   editor: RefObject<Editor | undefined>
   onZoom?: (zoom: number) => void
 }
 
-export function Canvas({ board, path, lastBy, readOnly = false, view, editor, onZoom }: Props) {
+export function Canvas({ board, path, lastBy, readOnly = false, onExitPreview, onRestorePreview, view, editor, onZoom }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const fitted = useRef<string>(undefined)
   const lastRev = useRef(board.rev)
@@ -39,9 +41,12 @@ export function Canvas({ board, path, lastBy, readOnly = false, view, editor, on
     ed.onSelect = (ids) => reportPresence({ selection: ids })
     ed.subscribe(rerender)
     editor.current = ed
-    if (import.meta.env.DEV) Object.assign(window, { libreta: { view: v, editor: ed, getState, test: testing } }) // for automated tests
+    if (import.meta.env.DEV) Object.assign(window, { libreta: { view: v, editor: ed, getState, test: testing } })
     rerender()
-    return () => v.destroy()
+    return () => {
+      ed.destroy()
+      v.destroy()
+    }
   }, [])
 
   useEffect(() => {
@@ -57,7 +62,6 @@ export function Canvas({ board, path, lastBy, readOnly = false, view, editor, on
       v.fitToContent()
       fitted.current = path
     } else if (animate && changed.length && !editor.current?.busy()) {
-      // Follow the agent (or the replay): if it drew outside the view, glide over to show it.
       v.reveal(union(changed)!)
     }
   }, [board, path, lastBy, readOnly])
@@ -66,7 +70,15 @@ export function Canvas({ board, path, lastBy, readOnly = false, view, editor, on
     <div className="canvas-wrap">
       <div className={`canvas ${readOnly ? 'past' : ''}`} ref={ref} />
       {readOnly ? (
-        <div className="past-banner">Looking at rev {board.rev}. This is the past, so editing is off.</div>
+        <div className="past-banner">
+          <span className="num">Previewing rev {board.rev}</span>
+          {onExitPreview && <button onClick={onExitPreview}>Back to live</button>}
+          {onRestorePreview && (
+            <button className="primary" onClick={onRestorePreview}>
+              Restore
+            </button>
+          )}
+        </div>
       ) : (
         <>
           {editor.current && <Toolbar editor={editor.current} />}

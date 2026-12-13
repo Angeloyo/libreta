@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react'
 import type { Entry } from '../server/library.ts'
+import { BoardIcon, BrandMark, ChevronIcon, CloseIcon, FolderIcon, PlusIcon, SearchIcon, SidebarIcon } from './icons.tsx'
 import { libraryAction, toHash } from './store.ts'
 
 type Naming = { kind: 'board' | 'folder'; parent: string } | { kind: 'rename'; entry: Entry }
@@ -40,7 +41,16 @@ function ago(time: number): string {
 const boardsIn = (entries: Entry[]): Entry[] => entries.flatMap((e) => (e.type === 'board' ? [e] : boardsIn(e.children ?? [])))
 const MOD_KEY = navigator.userAgent.includes('Mac') ? '⌘K' : 'Ctrl K'
 
-export function Sidebar({ library, current }: { library: Entry[]; current?: string }) {
+interface SidebarProps {
+  library: Entry[]
+  current?: string
+  open: boolean
+  onClose: () => void
+  /** Incremented externally (e.g. empty state CTA) to start creating a new board. */
+  createSignal?: number
+}
+
+export function Sidebar({ library, current, open, onClose, createSignal = 0 }: SidebarProps) {
   const [naming, setNaming] = useState<Naming>()
   const [confirming, setConfirming] = useState<string>()
   const [error, setError] = useState<string>()
@@ -50,6 +60,14 @@ export function Sidebar({ library, current }: { library: Entry[]; current?: stri
   const [query, setQuery] = useState('')
   const [, setTick] = useState(0)
   const searchBox = useRef<HTMLInputElement>(null)
+  const lastSignal = useRef(createSignal)
+
+  useEffect(() => {
+    if (createSignal !== lastSignal.current) {
+      lastSignal.current = createSignal
+      setNaming({ kind: 'board', parent: '' })
+    }
+  }, [createSignal])
 
   useEffect(() => {
     const timer = setInterval(() => setTick((n) => n + 1), 60_000)
@@ -95,9 +113,7 @@ export function Sidebar({ library, current }: { library: Entry[]; current?: stri
     setCollapsed(next)
     try {
       localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...next]))
-    } catch {
-      // Private window: collapsing just won't be remembered.
-    }
+    } catch {}
   }
 
   const submitName = async (value: string) => {
@@ -155,51 +171,56 @@ export function Sidebar({ library, current }: { library: Entry[]; current?: stri
 
   const tree = (entries: Entry[], parent: string) => (
     <ul>
-      {naming && naming.kind !== 'rename' && naming.parent === parent && <li>{nameInput(naming.kind === 'board' ? 'Untitled' : 'New folder')}</li>}
+      {naming && naming.kind !== 'rename' && naming.parent === parent && <li className="naming-row">{nameInput(naming.kind === 'board' ? 'Untitled' : 'New folder')}</li>}
       {[...entries].sort(compare).map((e) => {
         const renaming = naming?.kind === 'rename' && naming.entry.path === e.path
         const actions = (
           <span className="actions">
             {e.type === 'folder' && (
-              <button title="New board in this folder" onClick={() => setNaming({ kind: 'board', parent: e.path })}>
-                +
+              <button title="New board in folder" aria-label={`New board in ${e.name}`} onClick={() => setNaming({ kind: 'board', parent: e.path })}>
+                <PlusIcon size={13} />
               </button>
             )}
-            <button title="Delete" onClick={() => setConfirming(e.path)}>
-              ×
+            <button title="Move to trash" aria-label={`Delete ${e.name}`} onClick={() => setConfirming(e.path)}>
+              <CloseIcon size={13} />
             </button>
           </span>
         )
         const confirm = confirming === e.path && (
           <div className="confirm">
-            Move “{e.name}” to the trash?{' '}
-            <button
-              onClick={async () => {
-                setConfirming(undefined)
-                await run('rm', { path: e.path })
-              }}
-            >
-              Delete
-            </button>{' '}
-            <button onClick={() => setConfirming(undefined)}>Cancel</button>
+            <span>Trash “{e.name}”?</span>
+            <span className="confirm-actions">
+              <button
+                className="danger"
+                onClick={async () => {
+                  setConfirming(undefined)
+                  await run('rm', { path: e.path })
+                }}
+              >
+                Delete
+              </button>
+              <button onClick={() => setConfirming(undefined)}>Cancel</button>
+            </span>
           </div>
         )
         if (e.type === 'folder') {
-          const open = !collapsed.has(e.path)
+          const isOpen = !collapsed.has(e.path)
           return (
             <li key={e.path} {...dropProps(e.path)} className={dropTarget === e.path ? 'drop' : ''}>
               <div className="row folder" onDoubleClick={() => setNaming({ kind: 'rename', entry: e })}>
                 {renaming ? (
                   nameInput(e.name)
                 ) : (
-                  <span className="name" onClick={() => toggle(e.path)}>
-                    {open ? '▾' : '▸'} {e.name}
-                  </span>
+                  <button type="button" className="name folder-btn" onClick={() => toggle(e.path)}>
+                    <ChevronIcon size={13} open={isOpen} className="chev" />
+                    <FolderIcon size={14} className="item-icon" />
+                    <span className="label">{e.name}</span>
+                  </button>
                 )}
                 {actions}
               </div>
               {confirm}
-              {open && tree(e.children ?? [], e.path)}
+              {isOpen && tree(e.children ?? [], e.path)}
             </li>
           )
         }
@@ -215,11 +236,21 @@ export function Sidebar({ library, current }: { library: Entry[]; current?: stri
                 nameInput(e.name)
               ) : (
                 <>
-                  <a className="name" href={toHash(e.path)} title={`${e.name} · edited ${new Date(e.updated).toLocaleString()}`}>
-                    {e.name}
-                    {words.length > 0 && e.path.includes('/') && <small>{e.path.slice(0, e.path.lastIndexOf('/'))}</small>}
+                  <a
+                    className="name"
+                    href={toHash(e.path)}
+                    title={`${e.name} · edited ${new Date(e.updated).toLocaleString()}`}
+                    onClick={() => {
+                      if (window.innerWidth <= 768) onClose()
+                    }}
+                  >
+                    <BoardIcon size={14} className="item-icon" />
+                    <span className="label-wrap">
+                      <span className="label">{e.name}</span>
+                      {words.length > 0 && e.path.includes('/') && <small>{e.path.slice(0, e.path.lastIndexOf('/'))}</small>}
+                    </span>
                   </a>
-                  <span className="date">{ago(e.updated)}</span>
+                  <span className="date num">{ago(e.updated)}</span>
                 </>
               )}
               {actions}
@@ -232,45 +263,68 @@ export function Sidebar({ library, current }: { library: Entry[]; current?: stri
   )
 
   return (
-    <nav className={`sidebar ${dropTarget === '' ? 'drop' : ''}`} {...dropProps('')}>
-      <div className="top">
-        <span className="brand">Libreta</span>
-        <span className="sort">
-          <button className={sort === 'recent' ? 'on' : ''} aria-pressed={sort === 'recent'} onClick={() => chooseSort('recent')}>
-            Recent
+    <>
+      {open && <div className="sidebar-backdrop" onClick={onClose} />}
+      <nav className={`sidebar ${open ? 'open' : 'closed'} ${dropTarget === '' ? 'drop' : ''}`} aria-label="Boards" {...dropProps('')}>
+        <div className="top">
+          <span className="brand">
+            <BrandMark size={18} />
+            <span>Libreta</span>
+          </span>
+          <button className="icon-btn" onClick={onClose} title="Hide sidebar (⌘\)" aria-label="Hide sidebar">
+            <SidebarIcon size={15} />
           </button>
-          <button className={sort === 'az' ? 'on' : ''} aria-pressed={sort === 'az'} onClick={() => chooseSort('az')}>
-            A–Z
-          </button>
-        </span>
-      </div>
-      <input
-        ref={searchBox}
-        className="search"
-        placeholder={`Search boards  ${MOD_KEY}`}
-        aria-label="Search boards"
-        spellCheck={false}
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
-          if (e.key === 'Escape') {
-            setQuery('')
-            e.currentTarget.blur()
-          }
-          if (e.key === 'Enter' && words.length && shown[0]) {
-            location.hash = toHash(shown[0].path)
-            e.currentTarget.blur()
-          }
-        }}
-      />
-      <div className="buttons">
-        <button onClick={() => setNaming({ kind: 'board', parent: '' })}>+ Board</button>
-        <button onClick={() => setNaming({ kind: 'folder', parent: '' })}>+ Folder</button>
-      </div>
-      {error && <div className="sidebar-error">{error}</div>}
-      {tree(shown, '')}
-      {words.length > 0 && !shown.length && <p className="muted hint">No boards match “{query.trim()}”.</p>}
-      {!library.length && !naming && <p className="muted hint">No boards yet. Create one, or ask your agent to draw something.</p>}
-    </nav>
+        </div>
+        <div className="search-wrap">
+          <SearchIcon size={14} className="search-icon" />
+          <input
+            ref={searchBox}
+            className="search"
+            placeholder="Search boards"
+            aria-label="Search boards"
+            spellCheck={false}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
+              if (e.key === 'Escape') {
+                setQuery('')
+                e.currentTarget.blur()
+              }
+              if (e.key === 'Enter' && words.length && shown[0]) {
+                location.hash = toHash(shown[0].path)
+                e.currentTarget.blur()
+              }
+            }}
+          />
+          {!query && <kbd className="kbd">{MOD_KEY}</kbd>}
+        </div>
+        <div className="sidebar-bar">
+          <div className="buttons">
+            <button onClick={() => setNaming({ kind: 'board', parent: '' })}>
+              <PlusIcon size={13} />
+              <span>Board</span>
+            </button>
+            <button onClick={() => setNaming({ kind: 'folder', parent: '' })}>
+              <PlusIcon size={13} />
+              <span>Folder</span>
+            </button>
+          </div>
+          <span className="sort" role="group" aria-label="Sort boards">
+            <button className={sort === 'recent' ? 'on' : ''} aria-pressed={sort === 'recent'} onClick={() => chooseSort('recent')}>
+              Recent
+            </button>
+            <button className={sort === 'az' ? 'on' : ''} aria-pressed={sort === 'az'} onClick={() => chooseSort('az')}>
+              A–Z
+            </button>
+          </span>
+        </div>
+        {error && <div className="sidebar-error">{error}</div>}
+        <div className="tree-scroll">
+          {tree(shown, '')}
+          {words.length > 0 && !shown.length && <p className="muted hint">No boards match “{query.trim()}”.</p>}
+          {!library.length && !naming && <p className="muted hint">No boards yet. Create one above, or let an agent open one.</p>}
+        </div>
+      </nav>
+    </>
   )
 }
