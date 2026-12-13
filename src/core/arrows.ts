@@ -57,22 +57,28 @@ export function routeArrow(board: Board, arrow: Shape): Route {
       pb = [pb[0] + nx, pb[1] + ny]
     }
   }
-  const start = a ? boundaryPoint(a, pb, GAP, pa) : pa
-  const end = b ? boundaryPoint(b, pa, GAP, pb) : pb
-  const straight: Point[] = [start, end]
-
   const holders = [...ancestors(board, a), ...ancestors(board, b)]
   const obstacles = board.shapes
     .filter((s) => isSolid(s) && s !== a && s !== b && !holders.includes(s))
     .map((s) => inflate(s, 4))
-  const clear = (points: Point[]) => !obstacles.some((o) => pathHitsRect(points, o))
 
-  let points = straight
-  if (a && b && arrow.route !== 'straight' && !clear(straight)) {
-    const ends = [inflate(a, 1), inflate(b, 1)]
-    const routes = elbowRoutes(a, b).filter((r) => clear(r) && !ends.some((e) => pathHitsRect(r, e)))
-    routes.sort((r1, r2) => cost(r1) - cost(r2))
-    if (routes[0]) points = routes[0]
+  let points: Point[]
+  if (arrow.via?.length) {
+    const start = a ? boundaryPoint(a, arrow.via[0], GAP) : pa
+    const end = b ? boundaryPoint(b, arrow.via[arrow.via.length - 1], GAP) : pb
+    points = [start, ...arrow.via, end]
+  } else {
+    const start = a ? boundaryPoint(a, pb, GAP, pa) : pa
+    const end = b ? boundaryPoint(b, pa, GAP, pb) : pb
+    const straight: Point[] = [start, end]
+    const clear = (pts: Point[]) => !obstacles.some((o) => pathHitsRect(pts, o))
+    points = straight
+    if (a && b && arrow.route !== 'straight' && !clear(straight)) {
+      const ends = [inflate(a, 1), inflate(b, 1)]
+      const routes = elbowRoutes(a, b).filter((r) => clear(r) && !ends.some((e) => pathHitsRect(r, e)))
+      routes.sort((r1, r2) => cost(r1) - cost(r2))
+      if (routes[0]) points = routes[0]
+    }
   }
   // Parallel arrows put their labels at different points along the way, so they don't stack.
   const offset = a && b ? parallelOffset(board, arrow, a, b) : 0

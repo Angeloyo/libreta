@@ -90,16 +90,12 @@ export function changesetTitle(board: Board, cs: Changeset): string {
     return text ? `“${text.length > 24 ? text.slice(0, 23) + '…' : text}”` : id
   }
   const endName = (end: NonNullable<Shape['from']>): string => ('id' in end ? name(end.id) : 'a point')
-  if (cs.by === 'agent' && label === 'diagram') {
-    const frame = cs.changes.map((c) => getShape(board, c.id)).find((s) => s?.kind === 'frame' && !s.parent)
-    return frame?.text ? `Drew a diagram: ${name(frame.id)}` : 'Drew a diagram'
-  }
   if (cs.by === 'agent' && label && !/^(undo|restore) rev/.test(label)) return label
   const names = cs.changes.map((c) => name(c.id, (c.after ?? c.before) as Partial<Shape>))
   const what = names.length > 2 ? `${names.slice(0, 2).join(', ')} +${names.length - 2}` : names.join(', ')
   const verbs: Record<string, string> = {
     create: 'Added', text: 'Edited', move: 'Moved', nudge: 'Moved', style: 'Restyled', delete: 'Deleted',
-    draw: 'Drew:', resize: 'Resized', arrow: 'Connected', diagram: 'Drew a diagram:',
+    draw: 'Drew:', resize: 'Resized', arrow: 'Connected', duplicate: 'Duplicated',
   }
   if (/^undo rev/.test(label)) return `Undid rev ${label.split(' ').pop()}`
   if (/^restore rev/.test(label)) return `Restored the board to rev ${label.split(' ').pop()}`

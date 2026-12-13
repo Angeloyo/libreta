@@ -8,7 +8,7 @@ export interface AgentStatus {
   listening: boolean
   /** When a watch will next tell the agent about the human's edits (once they pause). */
   due?: number
-  /** An apply or diagram is in flight. */
+  /** An apply is in flight. */
   drawing: boolean
   /** How many of the human's edits the agent hasn't seen yet. */
   unseen: number
@@ -36,7 +36,7 @@ function ago(ms: number): string {
   return `${Math.floor(s / 3600)} h ago`
 }
 
-/** The pill's line for an agent shown as `who` (e.g. "Claude"), or undefined to show nothing. */
+/** The pill's line for an agent shown as `who` (e.g. "Antigravity"), or undefined to show nothing. */
 export function statusLine(a: AgentStatus, who: string, now: number): { kind: StatusKind; text: string } | undefined {
   const last = a.last
   if (a.drawing || (last?.what === 'drew' && now - last.at < DRAWING_MS)) return { kind: 'drawing', text: `${who} is drawing…` }
@@ -51,8 +51,16 @@ export function statusLine(a: AgentStatus, who: string, now: number): { kind: St
   return last && { kind: 'idle', text: `${who} ${last.what === 'drew' ? 'drew' : 'looked'} ${ago(now - last.at)}` }
 }
 
+const agentRank = (a: AgentStatus) => (a.drawing ? 2 : a.listening ? 1 : 0)
+
+/** All agents that currently have something to show on the board, most active first. */
+export function activeAgents(agents: AgentStatus[], now: number): AgentStatus[] {
+  return [...agents]
+    .filter((a) => a.drawing || a.listening || (a.last && now - a.last.at <= GONE_MS))
+    .sort((a, b) => agentRank(b) - agentRank(a) || (b.last?.at ?? 0) - (a.last?.at ?? 0))
+}
+
 /** The agent the pill is about when several worked on a board: drawing, then listening, then latest. */
 export function leadAgent(agents: AgentStatus[]): AgentStatus | undefined {
-  const rank = (a: AgentStatus) => (a.drawing ? 2 : a.listening ? 1 : 0)
-  return [...agents].sort((a, b) => rank(b) - rank(a) || (b.last?.at ?? 0) - (a.last?.at ?? 0))[0]
+  return [...agents].sort((a, b) => agentRank(b) - agentRank(a) || (b.last?.at ?? 0) - (a.last?.at ?? 0))[0]
 }
