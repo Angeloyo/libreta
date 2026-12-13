@@ -1,23 +1,25 @@
-// What the CLI talks to. Every answer is compact text written for an agent to read,
-// and ends with what the human changed since that agent last looked.
+// What the CLI talks to. Every answer is compact text written for any agent to read,
+// and includes what the human (or other agents) changed since this agent last looked.
 
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { normalizeAgent } from '../core/agents.ts'
 import { apply, type ApplyResult } from '../core/apply.ts'
-import { layoutDiagram, type DiagramOptions, type Direction } from '../core/diagram.ts'
 import { parseDsl } from '../core/dsl.ts'
 import { inflate, intersects, union } from '../core/geometry.ts'
+import { historyEntry, oldestRev } from '../core/history.ts'
 import { descendants } from '../core/layout.ts'
 import { lint, lintAround } from '../core/lint.ts'
-import { getShape, type Board, type Shape, type Size } from '../core/model.ts'
+import { getShape, type Board, type Shape } from '../core/model.ts'
 import { parseOps, type Op } from '../core/ops.ts'
-import { historyEntry, oldestRev } from '../core/history.ts'
-import { humanChangesSince, humanLines, problemLines, readView, summarize, type Detail } from '../core/view.ts'
-import { activeBoard, allRooms, applyToRoom, getRoom, listen, markSeen, revertInRoom, seenBy, type Room } from './rooms.ts'
+import { humanChangesSince, humanLines, otherAgentChangesSince, problemLines, readView, summarize, type Detail } from '../core/view.ts'
+import { ASSETS, storeImages } from './assets.ts'
 import { UserError } from './errors.ts'
 import { findBoard } from './library.ts'
-import { ASSETS, storeImages } from './assets.ts'
 import { renderPng, writePng } from './png.ts'
+import { activeBoard, allRooms, applyToRoom, getRoom, listen, markSeen, revertInRoom, seenBy, type Room } from './rooms.ts'
+
+const agentOf = (q: URLSearchParams) => normalizeAgent(q.get('agent') ?? 'agent')
 
 /**
  * The board a command is about: the one named, else the one open in the browser. If several
@@ -43,12 +45,17 @@ function selectionLine(room: Room, agent: string): string {
   return now.length ? `still selected: ${show(now)}` : 'nothing selected'
 }
 
-/** What the human changed since `agent` last looked, then mark everything as seen. */
-function catchUp(room: Room, agent: string): string[] {
+/** Unseen changes by the human and any other agents, then mark everything as seen. */
+function catchUp(room: Room, agent: string): { hadNews: boolean; lines: string[] } {
   const seen = seenBy(room, agent)
   markSeen(room, agent)
-  if (seen === undefined) return []
-  return humanLines(seen, humanChangesSince(room.board, seen))
+  if (seen === undefined) return { hadNews: false, lines: [] }
+  const human = humanChangesSince(room.board, seen)
+  const others = otherAgentChangesSince(room.board, seen, agent)
+  const lines: string[] = []
+  if (human.length || !others.length) lines.push(...humanLines(seen, human))
+  for (const o of others) lines.push(`${o.agent} since rev ${seen}:`, ...o.lines.map((l) => `- ${l}`))
+  return { hadNews: human.length > 0 || others.length > 0, lines }
 }
 
 const endIds = (s: Shape) => [s.from, s.to].flatMap((e) => (e && 'id' in e ? [e.id] : []))
@@ -76,7 +83,7 @@ function scopeIds(room: Room, scope: string | null): Set<string> | undefined {
 }
 
 export function read(room: Room, q: URLSearchParams): string {
-  const agent = q.get('agent') ?? 'agent'
+  const agent = agentOf(q)
   const only = scopeIds(room, q.get('scope'))
   const problems = lint(room.board).filter((p) => !only || p.ids.some((id) => only.has(id)))
   const seen = seenBy(room, agent)
@@ -87,6 +94,8 @@ export function read(room: Room, q: URLSearchParams): string {
     presence: room.clients.size ? (room.presence ?? {}) : undefined,
     problems,
     humanSince: seen === undefined ? undefined : { rev: seen, lines: humanChangesSince(room.board, seen) },
+    othersSince: seen === undefined ? undefined : { rev: seen, byAgent: otherAgentChangesSince(room.board, seen, agent) },
+    viewer: agent,
     assets: ASSETS,
   })
   markSeen(room, agent)
@@ -95,17 +104,26 @@ export function read(room: Room, q: URLSearchParams): string {
 }
 
 /**
- * What the human changed since this agent last looked (and their selection), without the whole
- * board. Cheap enough to run at the start of every turn.
+ * What changed since this agent last looked (human and other agents) plus the human's selection,
+ * without dumping the whole board. Cheap enough to run at the start of every turn.
  */
 export function changes(room: Room, q: URLSearchParams): string {
-  const agent = q.get('agent') ?? 'agent'
+  const agent = agentOf(q)
   const seen = seenBy(room, agent)
   if (seen === undefined) return `you haven't looked at "${room.path}" yet — start with: libreta read "${room.path}"`
-  const lines = humanChangesSince(room.board, seen)
+  const human = humanChangesSince(room.board, seen)
+  const others = otherAgentChangesSince(room.board, seen, agent)
   markSeen(room, agent)
-  const head = lines.length ? `the human changed "${room.path}" since you last looked (rev ${seen} → ${room.board.rev}):` : `no changes on "${room.path}" since you last looked (rev ${room.board.rev})`
-  return [head, ...lines.map((l) => `- ${l}`), selectionLine(room, agent)].join('\n')
+  const out: string[] = []
+  if (human.length) {
+    out.push(`the human changed "${room.path}" since you last looked (rev ${seen} → ${room.board.rev}):`, ...human.map((l) => `- ${l}`))
+  }
+  for (const o of others) {
+    out.push(`${o.agent} changed "${room.path}" since you last looked (rev ${seen} → ${room.board.rev}):`, ...o.lines.map((l) => `- ${l}`))
+  }
+  if (!out.length) out.push(`no changes on "${room.path}" since you last looked (rev ${room.board.rev})`)
+  out.push(selectionLine(room, agent))
+  return out.join('\n')
 }
 
 interface Parsed {
@@ -159,14 +177,14 @@ function applyText(room: Room, agent: string, result: ApplyResult, dry: boolean)
   const changed = new Set(cs?.changes.map((c) => c.id) ?? [])
   lines.push(...problemLines(changed.size ? lintAround(result.board, changed) : []))
   if (dry) return lines.join('\n')
-  // If the human changed the board since this agent last looked, say so first: it matters more.
+  // If someone else changed the board since this agent last looked, say so first.
   const caught = catchUp(room, agent)
-  const news = caught.length > 1 ? ['⚠ before your change, the human had edited the board:', ...caught.slice(1), ''] : []
-  return [...news, ...lines, ...(news.length ? [] : caught)].join('\n')
+  const news = caught.hadNews ? ['⚠ before your change, the board had unseen edits:', ...caught.lines, ''] : []
+  return [...news, ...lines, ...(news.length ? [] : caught.lines)].join('\n')
 }
 
 export function applyOps(room: Room, q: URLSearchParams, body: string): string {
-  const agent = q.get('agent') ?? 'agent'
+  const agent = agentOf(q)
   const parsed = parseBody(body, q.get('cwd'))
   if (parsed.errors.length) throw failed(parsed.errors)
   const dry = q.get('dry') === '1'
@@ -179,27 +197,6 @@ export function applyOps(room: Room, q: URLSearchParams, body: string): string {
     where: parsed.where,
   }
   const result = dry ? apply(room.board, parsed.ops, ctx) : applyToRoom(room, parsed.ops, ctx)
-  return applyText(room, agent, result, dry)
-}
-
-export async function diagram(room: Room, q: URLSearchParams, body: string): Promise<string> {
-  const agent = q.get('agent') ?? 'agent'
-  const parsed = parseBody(body, q.get('cwd'))
-  if (parsed.errors.length) throw failed(parsed.errors)
-  const frameId = q.get('frame')
-  const side = (['below', 'right', 'left', 'above'] as const).find((k) => q.get(k))
-  const laid = await layoutDiagram(room.board, parsed.ops, {
-    direction: (q.get('direction') as Direction) ?? 'right',
-    frame: frameId ? { id: frameId, title: q.get('title') ?? undefined, size: (q.get('size') as Size) ?? undefined } : undefined,
-    place: side ? { side, of: q.get(side)!, gap: q.get('gap') ? Number(q.get('gap')) : undefined } : undefined,
-    spacing: (q.get('spacing') as DiagramOptions['spacing']) ?? undefined,
-    view: room.presence?.view,
-  })
-  if (laid.errors.length) throw failed(laid.errors)
-  const dry = q.get('dry') === '1'
-  const ctx = { by: 'agent' as const, agent, label: q.get('label') ?? 'diagram', baseRev: seenBy(room, agent), view: room.presence?.view }
-  const result = dry ? apply(room.board, laid.ops, ctx) : applyToRoom(room, laid.ops, ctx)
-  result.notes.unshift(...laid.notes)
   return applyText(room, agent, result, dry)
 }
 
@@ -221,15 +218,17 @@ export function history(room: Room, q: URLSearchParams): string {
   return [`history of "${room.path}" (now rev ${board.rev}; kept back to rev ${oldestRev(board)}):`, ...rows].join('\n')
 }
 
-/** Reverts a changeset: by default the agent's own latest one. */
+/** Reverts a changeset: by default this agent's own latest one. */
 export function undo(room: Room, q: URLSearchParams): string {
-  const agent = q.get('agent') ?? 'agent'
-  const rev = q.get('rev') ? Number(q.get('rev')) : room.board.log.findLast((cs) => cs.by === 'agent' && !cs.label?.startsWith('undo'))?.rev
-  if (rev === undefined) throw new UserError('nothing of yours to undo in the recent history')
+  const agent = agentOf(q)
+  const rev = q.get('rev')
+    ? Number(q.get('rev'))
+    : room.board.log.findLast((cs) => cs.by === 'agent' && (!cs.agent || cs.agent === agent) && !cs.label?.startsWith('undo'))?.rev
+  if (rev === undefined) throw new UserError(`nothing by ${agent} to undo in the recent history`)
   const result = revertInRoom(room, rev, 'agent', agent)
   const lines = result.changeset ? [`ok rev=${result.changeset.rev} · undid rev ${rev}`, ...summarize(room.board, [result.changeset], 30)] : []
   lines.push(...result.notes)
-  lines.push(...catchUp(room, agent))
+  lines.push(...catchUp(room, agent).lines)
   return lines.join('\n')
 }
 
@@ -250,26 +249,39 @@ export function look(room: Room, q: URLSearchParams): string {
   return `${file}\n${notes.join(' · ')}`
 }
 
+function collectWatchChanges(room: Room, seen: number, agent: string, includeAgents: boolean): string[] {
+  const parts: string[] = []
+  const human = humanChangesSince(room.board, seen)
+  if (human.length) parts.push(...human)
+  if (includeAgents) {
+    for (const o of otherAgentChangesSince(room.board, seen, agent)) {
+      parts.push(...o.lines.map((l) => `[${o.agent}] ${l}`))
+    }
+  }
+  return parts
+}
+
 /**
- * Blocks until the human changes the board (then 2.5s of quiet), or until the timeout.
- * Resolves null on timeout; the CLI asks again until its own timeout runs out.
+ * Blocks until the human (or, with agents=1, another agent) changes the board, then 2.5s of quiet,
+ * or until the timeout. Resolves null on timeout; the CLI asks again until its own timeout runs out.
  */
 export function wait(room: Room, q: URLSearchParams, signal: AbortSignal): Promise<string | null> {
-  const agent = q.get('agent') ?? 'agent'
+  const agent = agentOf(q)
+  const includeAgents = q.get('agents') === '1'
   const timeout = Math.min(Number(q.get('timeout') ?? 240), 240) * 1000
   const seen = seenBy(room, agent) ?? room.board.rev
   markSeen(room, agent, seen)
   const report = () => {
-    const lines = humanChangesSince(room.board, seen)
+    const lines = collectWatchChanges(room, seen, agent, includeAgents)
     markSeen(room, agent)
     return [
-      `the human changed "${room.path}" (rev ${seen} → ${room.board.rev}):`,
+      `changes on "${room.path}" (rev ${seen} → ${room.board.rev}):`,
       ...lines.map((l) => `- ${l}`),
       selectionLine(room, agent),
       `run: libreta read "${room.path}"  (for the whole board)`,
     ].join('\n')
   }
-  if (humanChangesSince(room.board, seen).length) return Promise.resolve(report())
+  if (collectWatchChanges(room, seen, agent, includeAgents).length) return Promise.resolve(report())
 
   return new Promise((resolve) => {
     const finish = (text: string | null) => {
@@ -277,7 +289,7 @@ export function wait(room: Room, q: URLSearchParams, signal: AbortSignal): Promi
       clearTimeout(timer)
       resolve(text)
     }
-    const stop = listen(room, agent, 2500, () => finish(report()), () => finish(`"${room.path}" was moved to the trash`))
+    const stop = listen(room, agent, 2500, () => finish(report()), () => finish(`"${room.path}" was moved to the trash`), includeAgents)
     const timer = setTimeout(() => finish(null), timeout)
     signal.addEventListener('abort', () => finish(null))
   })
@@ -285,28 +297,26 @@ export function wait(room: Room, q: URLSearchParams, signal: AbortSignal): Promi
 
 /**
  * `libreta watch`: each time the human pauses for `debounce` seconds after editing, one line with
- * what `libreta changes` would say, starting with edits the agent hasn't seen yet. The agent's own
- * edits never wake it, and a line marks those edits seen, so `libreta changes` won't repeat them.
- * `send` gets each line, `end` the reason the watch stops early. Returns the function that stops it.
+ * what changed, starting with edits this agent hasn't seen yet. The agent's own edits never wake
+ * it, and each printed line marks those edits seen so `libreta changes` won't repeat them.
  */
 export function watch(room: Room, q: URLSearchParams, send: (line: string) => void, end: (why: string) => void): () => void {
-  const agent = q.get('agent') ?? 'agent'
+  const agent = agentOf(q)
+  const includeAgents = q.get('agents') === '1'
   const seconds = Number(q.get('debounce') ?? 5)
   if (!(seconds > 0 && seconds <= 3600)) throw new UserError(`--debounce takes seconds between 0 and 3600, e.g. --debounce 5 (got "${q.get('debounce')}")`)
   if (seenBy(room, agent) === undefined) markSeen(room, agent)
   const report = () => {
-    // Read the seen rev now, not at the start: the agent may have caught up since (read, changes,
-    // or its own apply), and then there's nothing left to say.
     const seen = seenBy(room, agent)!
-    const lines = humanChangesSince(room.board, seen)
+    const lines = collectWatchChanges(room, seen, agent, includeAgents)
     if (!lines.length) return
     markSeen(room, agent)
-    send(`the human changed "${room.path}" (rev ${seen} → ${room.board.rev}): ${[...lines, selectionLine(room, agent)].join('; ')}`)
+    send(`changes on "${room.path}" (rev ${seen} → ${room.board.rev}): ${[...lines, selectionLine(room, agent)].join('; ')}`)
   }
-  return listen(room, agent, seconds * 1000, report, () => end(`"${room.path}" was moved to the trash`))
+  return listen(room, agent, seconds * 1000, report, () => end(`"${room.path}" was moved to the trash`), includeAgents)
 }
 
-const GUIDE = fileURLToPath(new URL('../../.claude/skills/libreta/SKILL.md', import.meta.url))
+const GUIDE = fileURLToPath(new URL('../../.agents/skills/libreta/SKILL.md', import.meta.url))
 
 export function guide(): string {
   return readFileSync(GUIDE, 'utf8').replace(/^---[\s\S]*?---\n/, '').trim()

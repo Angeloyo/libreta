@@ -31,12 +31,21 @@ export function cleanPath(path: string): string {
 
 const fileOf = (path: string) => join(HOME, path + EXT)
 
-function lastEdit(file: string, mtime: number): number {
+export const boardExists = (path: string) => existsSync(fileOf(path))
+
+const editCache = new Map<string, { mtime: number; size: number; updated: number }>()
+
+function lastEdit(file: string, mtime: number, size: number): number {
+  const cached = editCache.get(file)
+  if (cached && cached.mtime === mtime && cached.size === size) return cached.updated
+  let updated = mtime
   try {
-    return (JSON.parse(readFileSync(file, 'utf8')) as Board).log?.at(-1)?.at ?? mtime
+    updated = (JSON.parse(readFileSync(file, 'utf8')) as Board).log?.at(-1)?.at ?? mtime
   } catch {
-    return mtime
+    updated = mtime
   }
+  editCache.set(file, { mtime, size, updated })
+  return updated
 }
 
 export function tree(dir = HOME): Entry[] {
@@ -48,7 +57,7 @@ export function tree(dir = HOME): Entry[] {
     const stat = statSync(full)
     const path = relative(HOME, full)
     if (stat.isDirectory()) entries.push({ type: 'folder', path, name, updated: stat.mtimeMs, children: tree(full) })
-    else if (name.endsWith(EXT)) entries.push({ type: 'board', path: path.slice(0, -EXT.length), name: name.slice(0, -EXT.length), updated: lastEdit(full, stat.mtimeMs) })
+    else if (name.endsWith(EXT)) entries.push({ type: 'board', path: path.slice(0, -EXT.length), name: name.slice(0, -EXT.length), updated: lastEdit(full, stat.mtimeMs, stat.size) })
   }
   return entries.sort((a, b) => (a.type === b.type ? 0 : a.type === 'folder' ? -1 : 1))
 }
