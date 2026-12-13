@@ -7,8 +7,7 @@ import { getShape, imageFit, imageScale, imageSize, LOG_LIMIT, nextId, type Auth
 import type { ConnectOp, CreateOp, MoveOp, Op, UpdateOp } from './ops.ts'
 import { hasIcon, ICON_NAMES } from './icons.ts'
 import { didYouMean } from './suggest.ts'
-import { autoSize, contentTop, fitHeight, fontSizeOf, textWidth, titleBand } from './text.ts'
-import { CONTROLS, DEVICES } from './ui.ts'
+import { autoSize, contentTop, fitHeight, fontSizeOf, textWidth } from './text.ts'
 
 export interface ApplyContext {
   by: Author
@@ -51,10 +50,10 @@ export function apply(board: Board, ops: Op[], ctx: ApplyContext): ApplyResult {
   })
   if (errors.length) return { ok: false, board, notes: [], errors }
 
-  settle(next)
+  settle(next, run.autoFit)
   // Relative placements were made before frames finished growing: make them again, now that
   // every frame has its final size.
-  if (run.placeAgain()) settle(next)
+  if (run.placeAgain()) settle(next, run.autoFit)
   const changes = diff(board.shapes, next.shapes)
   if (!changes.length) return { ok: true, board, notes: [...run.notes, 'nothing changed'], errors: [] }
 
@@ -67,9 +66,11 @@ export function apply(board: Board, ops: Op[], ctx: ApplyContext): ApplyResult {
 /** State for one apply() call. */
 class Run {
   notes: string[] = []
+  /** Newly created free-form frames with no explicit size hug their children automatically. */
+  autoFit = new Set<Shape>()
   private lastPlaced?: Shape
   private relative: [Shape, CreateOp | MoveOp][] = []
-  private humanTouched: Map<string, Set<string>>
+  private externalTouched: Map<string, Map<string, string>>
   private board: Board
   private ops: Op[]
   private ctx: ApplyContext
@@ -78,7 +79,7 @@ class Run {
     this.board = board
     this.ops = ops
     this.ctx = ctx
-    this.humanTouched = ctx.by === 'agent' && ctx.baseRev !== undefined ? touchedSince(board, ctx.baseRev) : new Map()
+    this.externalTouched = ctx.by === 'agent' && ctx.baseRev !== undefined ? touchedSince(board, ctx.baseRev, ctx.agent) : new Map()
   }
 
   do(op: Op): void {
@@ -116,10 +117,9 @@ class Run {
     const id = op.id ?? nextId(this.board, PREFIX[op.kind])
     const existing = getShape(this.board, id)
     if (existing) throw new OpError(`id "${id}" is taken by ${existing.kind} "${existing.text}" — pick another id, or use update`)
-    if (op.ui && op.ui !== 'none' && op.kind !== 'box') throw new OpError(`ui=${op.ui} is for boxes`)
-    if ((op.group || op.device || op.url) && op.kind !== 'frame') throw new OpError(`groups and screens are frames: use group or screen`)
-    if (op.group && op.text) throw new OpError(`a group draws nothing, so it has no title — use a frame for a titled box`)
-    const control = op.ui && op.ui !== 'none' ? CONTROLS[op.ui] : undefined
+    if (op.radius !== undefined && op.kind !== 'box') throw new OpError('radius is for boxes')
+    if (op.group && op.kind !== 'frame') throw new OpError('groups are frames: use group')
+    if (op.group && op.text) throw new OpError('a group draws nothing, so it has no title — use a frame for a titled box')
     const shape: Shape = {
       id,
       kind: op.kind,
@@ -128,23 +128,23 @@ class Run {
       w: 0,
       h: 0,
       text: op.text ?? '',
-      color: op.color ?? control?.color ?? (op.kind === 'sticky' ? 'yellow' : op.kind === 'frame' ? 'grey' : 'black'),
-      fill: op.fill ?? control?.fill ?? 'none',
+      color: op.color ?? (op.kind === 'sticky' ? 'yellow' : op.kind === 'frame' ? 'grey' : 'black'),
+      fill: op.fill ?? 'none',
       stroke: op.stroke ?? 'solid',
-      size: op.size ?? control?.size ?? 'm',
+      size: op.size ?? 'm',
       by: this.ctx.by,
+      ...(this.ctx.by === 'agent' && this.ctx.agent ? { agent: this.ctx.agent } : {}),
     }
-    if (control) shape.ui = op.ui as Shape['ui']
+    if (op.radius) shape.radius = op.radius
     if (op.kind === 'image' && !op.src) throw new OpError(`an image needs a file: image ${id} "/path/to/screen.png"`)
     this.image(shape, op.src)
     this.textStyle(shape, op.icon, op.font)
     if (op.kind === 'frame') {
-      shape.layout = op.layout ?? (op.device ? 'col' : 'none')
+      shape.layout = op.layout ?? 'none'
       if (op.spacing !== undefined) shape.spacing = op.spacing
       if (op.cols !== undefined) shape.cols = op.cols
       if (op.group) shape.group = true
-      if (op.device) shape.device = op.device
-      if (op.url) shape.url = op.url
+      if (shape.layout === 'none' && !shape.group && op.w === undefined && op.h === undefined) this.autoFit.add(shape)
     }
     if (op.kind === 'pen') setPoints(shape, op.points ?? [])
     else this.size(shape, op.w, op.h)
@@ -171,11 +171,6 @@ class Run {
     }
     if (shape.kind === 'frame') {
       if (shape.group) return void ([shape.w, shape.h] = [w ?? 0, h ?? 0]) // it hugs its children
-      if (shape.device) {
-        shape.w = w ?? DEVICES[shape.device].w
-        shape.h = h ?? titleBand(shape) + DEVICES[shape.device].minH
-        return
-      }
       shape.w = w ?? Math.max(shape.w, 320, textWidth(shape.text, fontSizeOf(shape), true) + 60)
       shape.h = h ?? Math.max(shape.h, contentTop(shape) + 160)
       return
@@ -345,7 +340,9 @@ class Run {
       to: this.end(op.to),
       heads: op.heads ?? 'end',
       ...(op.route === 'straight' ? { route: 'straight' as const } : {}),
+      ...(op.via?.length ? { via: op.via } : {}),
       by: this.ctx.by,
+      ...(this.ctx.by === 'agent' && this.ctx.agent ? { agent: this.ctx.agent } : {}),
     })
   }
 
@@ -355,24 +352,31 @@ class Run {
     delete fields.op
     delete fields.id
     for (const key of Object.keys(fields)) {
-      if (fields[key] !== undefined && this.isHumans(shape, key)) {
-        this.notes.push(`skipped ${shape.id}.${key}: the human changed it since you last looked (now ${JSON.stringify(shape[key as keyof Shape])})`)
+      const who = fields[key] !== undefined ? this.touchedBy(shape, key) : undefined
+      if (who) {
+        this.notes.push(`skipped ${shape.id}.${key}: ${who} changed it since you last looked (now ${JSON.stringify(shape[key as keyof Shape])})`)
         delete fields[key]
       }
     }
-    const { w, h, from, to, points, fit, src, ...rest } = fields as Partial<UpdateOp>
-    if (rest.ui && rest.ui !== 'none' && shape.kind !== 'box') throw new OpError(`ui=${rest.ui} is for boxes; ${shape.id} is a ${shape.kind}`)
-    if ((rest.device || rest.url) && !shape.device) throw new OpError(`device and url are for screens; ${shape.id} is a ${shape.kind}`)
+    const { w, h, from, to, points, via, radius, fit, src, ...rest } = fields as Partial<UpdateOp>
+    if (radius !== undefined && shape.kind !== 'box') throw new OpError(`radius is for boxes; ${shape.id} is a ${shape.kind}`)
+    if (via !== undefined && shape.kind !== 'arrow') throw new OpError(`via is for arrows; ${shape.id} is a ${shape.kind}`)
     const textChanged = rest.text !== undefined && rest.text !== shape.text
-    const sizeChanged = (['size', 'ui', 'icon', 'font'] as const).some((k) => rest[k] !== undefined && rest[k] !== (shape[k] ?? (k === 'font' ? 'hand' : undefined)))
+    const sizeChanged = (['size', 'icon', 'font'] as const).some((k) => rest[k] !== undefined && rest[k] !== (shape[k] ?? (k === 'font' ? 'hand' : undefined)))
     const { icon, font, ...plain } = rest
     for (const [key, value] of Object.entries(plain)) if (value !== undefined) (shape as unknown as Record<string, unknown>)[key] = value
     this.image(shape, src)
     this.textStyle(shape, icon, font)
-    if ((shape.ui as string) === 'none') delete shape.ui
-    if (rest.device && !w) shape.w = DEVICES[rest.device].w
+    if (radius !== undefined) {
+      if (radius === 0) delete shape.radius
+      else shape.radius = radius
+    }
     if (from !== undefined) shape.from = this.end(from)
     if (to !== undefined) shape.to = this.end(to)
+    if (via !== undefined) {
+      if (via.length) shape.via = via
+      else delete shape.via
+    }
     if (points !== undefined && shape.kind === 'pen') setPoints(shape, points)
     if ((shape.route as string) === 'auto') delete shape.route
     if (shape.kind === 'arrow' || shape.kind === 'pen') return
@@ -388,8 +392,9 @@ class Run {
   private move(op: MoveOp): void {
     const shape = this.get(op.id)
     if (shape.kind === 'arrow') throw new OpError(`arrows follow the shapes they connect; use update ${shape.id} from=... to=... instead`)
-    if (this.isHumans(shape, 'x') || this.isHumans(shape, 'y')) {
-      this.notes.push(`skipped moving ${shape.id}: the human moved it since you last looked`)
+    const movedBy = this.touchedBy(shape, 'x') ?? this.touchedBy(shape, 'y')
+    if (movedBy) {
+      this.notes.push(`skipped moving ${shape.id}: ${movedBy} moved it since you last looked`)
       return
     }
     const before = { x: shape.x, y: shape.y }
@@ -418,8 +423,10 @@ class Run {
 
   private delete(id: string): void {
     const shape = this.get(id)
-    if (this.ctx.by === 'agent' && this.humanTouched.has(id)) {
-      this.notes.push(`skipped deleting ${id}: the human changed it since you last looked`)
+    const touched = this.ctx.by === 'agent' ? this.externalTouched.get(id) : undefined
+    if (touched?.size) {
+      const who = [...touched.values()].at(-1) ?? 'the human'
+      this.notes.push(`skipped deleting ${id}: ${who} changed it since you last looked`)
       return
     }
     const doomed = new Set([shape.id, ...descendants(this.board, shape.id).map((s) => s.id)])
@@ -449,8 +456,8 @@ class Run {
     else if (font) shape.font = font
   }
 
-  private isHumans(shape: Shape, field: string): boolean {
-    return this.humanTouched.get(shape.id)?.has(field) ?? false
+  private touchedBy(shape: Shape, field: string): string | undefined {
+    return this.externalTouched.get(shape.id)?.get(field)
   }
 }
 
@@ -471,14 +478,16 @@ function setPoints(shape: Shape, points: number[][]): void {
   shape.points = points.map(([x, y, p]) => [x - shape.x, y - shape.y, p ?? 0.5])
 }
 
-/** Which fields of which shapes the human changed after `rev`. */
-function touchedSince(board: Board, rev: number): Map<string, Set<string>> {
-  const touched = new Map<string, Set<string>>()
+/** Which fields of which shapes the human (or another agent) changed after `rev`. */
+function touchedSince(board: Board, rev: number, agent?: string): Map<string, Map<string, string>> {
+  const touched = new Map<string, Map<string, string>>()
   for (const cs of board.log) {
-    if (cs.rev <= rev || cs.by !== 'human') continue
+    if (cs.rev <= rev) continue
+    const other = cs.by === 'human' ? 'the human' : cs.agent && agent && cs.agent !== agent ? cs.agent : undefined
+    if (!other) continue
     for (const change of cs.changes) {
-      const fields = touched.get(change.id) ?? new Set<string>()
-      for (const key of Object.keys(change.after ?? change.before ?? {})) fields.add(key)
+      const fields = touched.get(change.id) ?? new Map<string, string>()
+      for (const key of Object.keys(change.after ?? change.before ?? {})) fields.set(key, other)
       touched.set(change.id, fields)
     }
   }

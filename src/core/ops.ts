@@ -1,9 +1,8 @@
-// The operations that change a board. The agent and the human editor use the same ones.
-// Placement is by intent (in a frame, after a sibling, right of a shape); `at` is for exact spots.
+// The operations that change a board. Agents and the browser editor use the exact same ops.
+// Placement can be absolute (at), relative (right_of, below, ...), or inside a container (in).
 
 import { z } from 'zod'
 import { didYouMean } from './suggest.ts'
-import { CONTROL_NAMES, DEVICE_NAMES } from './ui.ts'
 
 const Id = z.string().regex(/^[A-Za-z][\w-]*$/, 'ids are short words like "api" or "db-2"')
 const Point = z.tuple([z.number(), z.number()])
@@ -23,15 +22,10 @@ const textStyle = {
 }
 
 const frameFields = {
-  layout: z.enum(['none', 'row', 'col', 'grid', 'table']).optional(),
+  layout: z.enum(['none', 'row', 'col', 'grid']).optional(),
   spacing: z.number().min(0).optional(),
   cols: z.number().int().min(1).optional(),
-  device: z.enum(DEVICE_NAMES).optional(),
-  url: z.string().optional(),
 }
-
-/** Boxes drawn as a control. `none` (in an update) makes it a plain box again. */
-const Ui = z.enum([...CONTROL_NAMES, 'none'])
 
 const placement = {
   in: Id.nullable().optional(),
@@ -58,7 +52,7 @@ export const CreateOp = z.strictObject({
   src: z.string().optional(),
   points: z.array(z.array(z.number())).optional(),
   group: z.boolean().optional(),
-  ui: Ui.optional(),
+  radius: z.number().min(0).optional(),
   ...style,
   ...textStyle,
   ...frameFields,
@@ -74,6 +68,7 @@ export const ConnectOp = z.strictObject({
   text: z.string().optional(),
   heads: z.enum(['end', 'both', 'none']).optional(),
   route: z.enum(['auto', 'straight']).optional(),
+  via: z.array(Point).optional(),
   ...style,
 })
 
@@ -88,8 +83,9 @@ export const UpdateOp = z.strictObject({
   to: EndRef.optional(),
   heads: z.enum(['end', 'both', 'none']).optional(),
   route: z.enum(['auto', 'straight']).optional(),
+  via: z.array(Point).optional(),
   points: z.array(z.array(z.number())).optional(),
-  ui: Ui.optional(),
+  radius: z.number().min(0).optional(),
   ...style,
   ...textStyle,
   ...frameFields,

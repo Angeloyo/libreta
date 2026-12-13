@@ -5,7 +5,7 @@ import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { parseOps } from '../core/ops.ts'
-import { tree } from './library.ts'
+import { boardExists, tree } from './library.ts'
 import { historyEntry, oldestRev, shapesAt } from '../core/history.ts'
 import { agentsMessage, applyToRoom, flushListeners, getRoom, restoreInRoom, revertInRoom, setActive, syncMessage, type Room } from './rooms.ts'
 
@@ -21,14 +21,20 @@ type ClientMessage =
   | { type: 'history' }
   | { type: 'preview'; rev: number }
   | { type: 'restore'; rev: number }
-  | { type: 'flush' }
+  | { type: 'flush'; agent?: string }
   | { type: 'presence'; view?: { x: number; y: number; w: number; h: number }; selection?: string[]; cursor?: [number, number] }
 
 export function handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
   wss.handleUpgrade(req, socket, head, (ws) => {
     sockets.add(ws)
     ws.send(JSON.stringify({ type: 'library', tree: tree() }))
-    ws.on('message', (data) => onMessage(ws, JSON.parse(String(data)) as ClientMessage))
+    ws.on('message', (data) => {
+      try {
+        onMessage(ws, JSON.parse(String(data)) as ClientMessage)
+      } catch (e) {
+        ws.send(JSON.stringify({ type: 'error', errors: [(e as Error).message] }))
+      }
+    })
     ws.on('close', () => {
       sockets.delete(ws)
       roomOf.get(ws)?.clients.delete(ws)
@@ -42,6 +48,12 @@ function onMessage(ws: WebSocket, msg: ClientMessage): void {
   try {
     if (msg.type === 'open') {
       roomOf.get(ws)?.clients.delete(ws)
+      roomOf.delete(ws)
+      if (!boardExists(msg.path)) {
+        ws.send(JSON.stringify({ type: 'gone', path: msg.path }))
+        ws.send(JSON.stringify({ type: 'error', errors: [`Board "${msg.path}" was not found.`] }))
+        return
+      }
       const room = getRoom(msg.path)
       room.clients.add(ws)
       roomOf.set(ws, room)
@@ -74,7 +86,7 @@ function onMessage(ws: WebSocket, msg: ClientMessage): void {
       const { board } = room
       ws.send(JSON.stringify({ type: 'history', path: room.path, oldest: oldestRev(board), entries: board.log.map((cs) => historyEntry(board, cs)) }))
     } else if (msg.type === 'flush') {
-      flushListeners(room)
+      flushListeners(room, msg.agent)
     } else if (msg.type === 'preview') {
       ws.send(JSON.stringify({ type: 'preview', path: room.path, rev: msg.rev, shapes: shapesAt(room.board, msg.rev) ?? null }))
     }

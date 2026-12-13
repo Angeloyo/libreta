@@ -3,7 +3,6 @@
 
 import metrics from './font-metrics.json' with { type: 'json' }
 import { FONT_SIZE, type Rect, type Shape } from './model.ts'
-import { CONTROLS, DEVICES } from './ui.ts'
 
 const UPM = metrics.unitsPerEm
 const widths = { regular: metrics.regular as Record<string, number>, bold: metrics.bold as Record<string, number> }
@@ -48,7 +47,7 @@ export function wrap(text: string, maxWidth: number, fontSize: number, bold = fa
   for (const paragraph of text.split('\n')) {
     const indent = paragraph.match(/^ */)![0]
     let line = indent
-    let words = 0 // on the current line
+    let words = 0
     for (const word of paragraph.slice(indent.length).split(' ')) {
       const candidate = words ? line + ' ' + word : line + word
       if (fits(candidate)) {
@@ -59,7 +58,6 @@ export function wrap(text: string, maxWidth: number, fontSize: number, bold = fa
       if (words) lines.push(line)
       line = word
       words = 1
-      // A single word wider than the line: break it into pieces.
       while (!fits(line) && line.length > 1) {
         let cut = line.length - 1
         while (cut > 1 && !fits(line.slice(0, cut))) cut--
@@ -118,14 +116,9 @@ const SPEC: Record<string, { pad: number; minW: number; minH: number; maxLine: n
 
 export const FRAME_PAD = 30
 
-/** How a shape holds its text: its control's spec, or its kind's. */
-function specOf(shape: Shape): { pad: number; minW: number; minH: number; maxLine: number; lead: number } {
-  return shape.ui ? CONTROLS[shape.ui] : { ...SPEC[shape.kind], lead: 0 }
-}
-
-/** Space between a frame's edge and its children: none for a group, the device's for a screen. */
+/** Space between a frame's edge and its children: none for a group, FRAME_PAD for a titled frame. */
 export function framePad(frame: Shape): number {
-  return frame.group ? 0 : frame.device ? DEVICES[frame.device].pad : FRAME_PAD
+  return frame.group ? 0 : FRAME_PAD
 }
 
 export function fontSizeOf(shape: Shape): number {
@@ -138,17 +131,15 @@ export function titleBand(frame: Shape): number {
   return frame.text ? Math.round(fontSizeOf(frame) * LINE_HEIGHT + 16) : 0
 }
 
-/** Where a frame's content starts, below its title (and a screen's status or browser bar). */
+/** Where a frame's content starts, below its title. */
 export function contentTop(frame: Shape): number {
   if (frame.group) return 0
-  if (frame.device) return titleBand(frame) + DEVICES[frame.device].chrome + 16
   return frame.text ? titleBand(frame) + 10 : FRAME_PAD
 }
 
 /** The rectangle text is laid out in. Ellipses and diamonds use their inscribed rectangle. */
 export function textArea(shape: Shape): Rect {
-  const { pad, lead } = specOf(shape)
-  if (shape.ui) return { x: shape.x + lead + pad + (shape.ui === 'input' ? 4 : 0), y: shape.y + pad, w: shape.w - lead - 2 * pad, h: shape.h - 2 * pad }
+  const { pad } = SPEC[shape.kind]
   if (shape.kind === 'ellipse') {
     const w = shape.w / Math.SQRT2
     const h = shape.h / Math.SQRT2
@@ -158,8 +149,7 @@ export function textArea(shape: Shape): Rect {
     return { x: shape.x + shape.w / 4 + pad, y: shape.y + shape.h / 4 + pad, w: shape.w / 2 - 2 * pad, h: shape.h / 2 - 2 * pad }
   }
   if (shape.kind === 'frame') {
-    const inset = shape.layout === 'table' ? 0 : shape.device ? 4 : 14 // a table's caption lines up with its grid; a screen's name with the device
-    return { x: shape.x + inset, y: shape.y + 8, w: shape.w - 2 * inset, h: titleBand(shape) - 8 }
+    return { x: shape.x + 14, y: shape.y + 8, w: shape.w - 28, h: titleBand(shape) - 8 }
   }
   return { x: shape.x + pad, y: shape.y + pad, w: shape.w - 2 * pad, h: shape.h - 2 * pad }
 }
@@ -176,9 +166,8 @@ const up10 = (n: number) => Math.ceil(n / 10) * 10
 
 /** How tall a shape must be to hold a block of text this tall. */
 function heightFor(shape: Shape, textHeight: number): number {
-  const { pad, minH } = specOf(shape)
+  const { pad, minH } = SPEC[shape.kind]
   if (shape.icon) textHeight = Math.max(textHeight, iconSize(shape))
-  if (shape.ui) return Math.ceil(Math.max(minH, textHeight + 2 * pad)) // controls keep their natural height
   let h = textHeight + 2 * pad
   if (shape.kind === 'ellipse') h *= Math.SQRT2
   if (shape.kind === 'diamond') h *= 2
@@ -187,16 +176,15 @@ function heightFor(shape: Shape, textHeight: number): number {
 
 /** The size a shape whose size follows its text (`auto: 'size'`) should have. */
 export function autoSize(shape: Shape): { w: number; h: number } {
-  const spec = specOf(shape)
+  const spec = SPEC[shape.kind]
   const size = fontSizeOf(shape)
   const block = layoutText(shape.text, size, spec.maxLine * size, false, shape.font === 'mono')
-  let w = block.width + 2 * spec.pad + spec.lead + iconRoom(shape)
-  if (shape.kind === 'box' && (!shape.ui || shape.ui === 'button')) w += 16 // a little air on the sides reads better
+  let w = block.width + 2 * spec.pad + iconRoom(shape)
+  if (shape.kind === 'box') w += 16 // a little air on the sides reads better
   if (shape.kind === 'ellipse') w *= Math.SQRT2
   if (shape.kind === 'diamond') w *= 2
   if (shape.kind === 'sticky') w = spec.minW
   w = up10(Math.max(spec.minW, w))
-  // Wrap at the final width, so the height is exactly what the text needs there.
   return { w, h: heightFor(shape, shapeText({ ...shape, w }).height) }
 }
 

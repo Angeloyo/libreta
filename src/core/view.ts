@@ -1,11 +1,10 @@
-// What the agent reads: a compact text view of the board, plus plain-language summaries
+// What an agent reads: a compact text view of the board, plus plain-language summaries
 // of what changed. Defaults (black, no fill, solid, size m) are left out to keep it short.
 
 import { round10, type Point } from './geometry.ts'
-import { childrenOf, getShape, imageScale, type Board, type Change, type Changeset, type End, type Rect, type Shape } from './model.ts'
 import { penMeaning } from './ink.ts'
 import type { Problem } from './lint.ts'
-import { CONTROLS } from './ui.ts'
+import { childrenOf, getShape, imageScale, type Board, type Change, type Changeset, type End, type Rect, type Shape } from './model.ts'
 
 export type Detail = 'outline' | 'normal' | 'full'
 
@@ -30,40 +29,35 @@ export function arrowLink(s: Shape): string {
 
 const DEFAULT_COLOR: Record<string, string> = { sticky: 'yellow', frame: 'grey' }
 
-/** What a shape is called in the line format: its kind, or `group`, `screen` or its control. */
+/** What a shape is called in the line format: its kind, or `group` for invisible layout frames. */
 export function kindName(s: Shape): string {
-  if (s.kind === 'frame') return s.group ? 'group' : s.device ? 'screen' : 'frame'
-  return s.ui ?? s.kind
+  return s.kind === 'frame' && s.group ? 'group' : s.kind
 }
 
 /**
  * One line describing a shape, e.g. `box api "API Gateway" (560,140 240x80) blue`.
  * With the board, pen strokes say what they mark ("circles web"). Defaults are left out.
  */
-export function describe(s: Shape, opts: { detail?: Detail; withParent?: boolean; board?: Board; assets?: string } = {}): string {
+export function describe(s: Shape, opts: { detail?: Detail; withParent?: boolean; board?: Board; assets?: string; viewer?: string; showAgents?: boolean } = {}): string {
   const detail = opts.detail ?? 'normal'
-  const control = s.ui ? CONTROLS[s.ui] : undefined
   const image = s.parent && opts.board ? getShape(opts.board, s.parent) : undefined
   const onImage = image?.kind === 'image'
-  const parts: string[] =
-    s.kind === 'arrow' ? [s.id, arrowLink(s)] : [kindName(s), s.id]
+  const parts: string[] = s.kind === 'arrow' ? [s.id, arrowLink(s)] : [kindName(s), s.id]
   if (s.text) parts.push(q(s.text))
   if (s.src) parts.push(q(opts.assets ? `${opts.assets}/${s.src}` : s.src))
   if (onImage) parts.push(`in=${image.id}`)
   if (s.kind !== 'arrow' && detail !== 'outline') parts.push(onImage ? `rect=${pixels(s, image)}` : box(s))
-  if (s.color !== (control?.color ?? DEFAULT_COLOR[s.kind] ?? 'black')) parts.push(s.color)
-  if (s.ui === 'toggle' || s.ui === 'checkbox') {
-    if (s.fill === 'solid') parts.push('on')
-  } else if (s.fill !== (control?.fill ?? 'none')) parts.push(`fill=${s.fill}`)
+  if (s.color !== (DEFAULT_COLOR[s.kind] ?? 'black')) parts.push(s.color)
+  if (s.fill !== 'none') parts.push(`fill=${s.fill}`)
   if (s.stroke !== 'solid') parts.push(s.stroke)
-  if (s.size !== (control?.size ?? 'm')) parts.push(`size=${s.size}`)
+  if (s.size !== 'm') parts.push(`size=${s.size}`)
+  if (s.radius) parts.push(s.radius === 12 ? 'rounded' : `radius=${s.radius}`)
   if (s.route) parts.push(s.route)
+  if (s.via?.length) parts.push(`via=(${s.via.map(([x, y]) => `${round10(x)},${round10(y)}`).join(';')})`)
   if (s.icon) parts.push(`icon=${s.icon}`)
   if (s.font) parts.push(`font=${s.font}`)
-  if (s.device) parts.push(`device=${s.device}`)
-  if (s.url) parts.push(`url=${q(s.url)}`)
   if (s.kind === 'frame') {
-    if (s.layout && s.layout !== (s.device ? 'col' : 'none')) parts.push(`layout=${s.layout}`)
+    if (s.layout && s.layout !== 'none') parts.push(`layout=${s.layout}`)
     if (s.spacing !== undefined) parts.push(`spacing=${s.spacing}`)
     if (s.cols !== undefined) parts.push(`cols=${s.cols}`)
   }
@@ -74,6 +68,7 @@ export function describe(s: Shape, opts: { detail?: Detail; withParent?: boolean
   }
   if (opts.withParent && s.parent && !onImage) parts.push(`in ${s.parent}`)
   if (s.by === 'human') parts.push('by=human')
+  else if (s.agent && (opts.showAgents || (opts.viewer && s.agent !== opts.viewer))) parts.push(`by=${s.agent}`)
   if (s.pinned) parts.push('pinned')
   return parts.join(' ')
 }
@@ -94,6 +89,10 @@ export interface ReadOptions {
   problems?: Problem[]
   /** Changes the human made that the agent hasn't seen yet. */
   humanSince?: { rev: number; lines: string[] }
+  /** Changes other agents made that this agent hasn't seen yet. */
+  othersSince?: { rev: number; byAgent: { agent: string; lines: string[] }[] }
+  /** The agent reading the board (so shapes by other agents carry `by=<agent>`). */
+  viewer?: string
   assets?: string
 }
 
@@ -102,6 +101,8 @@ export function readView(board: Board, opts: ReadOptions = {}): string {
   const visible = (s: Shape) => !opts.only || opts.only.has(s.id)
   const shapes = board.shapes.filter((s) => s.kind !== 'arrow')
   const arrows = board.shapes.filter((s) => s.kind === 'arrow' && visible(s))
+  const distinctAgents = new Set(board.shapes.map((s) => s.agent).filter(Boolean))
+  const showAgents = distinctAgents.size > 1
   const lines: string[] = []
 
   const shown = shapes.filter(visible).length
@@ -113,33 +114,24 @@ export function readView(board: Board, opts: ReadOptions = {}): string {
     for (const s of shapes.filter((s) => s.parent === parent)) {
       const hasVisibleChild = childrenOf(board, s.id).some((c) => visible(c))
       if (!visible(s) && !hasVisibleChild) {
-        walk(s.id, indent + '  ') // a frame further down may be in scope
+        walk(s.id, indent + '  ')
         continue
       }
-      lines.push(indent + describe(s, { detail, board, assets: opts.assets }))
-      if (s.layout === 'table' && detail !== 'full') lines.push(...tableLines(board, s, indent + '  '))
-      else walk(s.id, indent + '  ')
+      lines.push(indent + describe(s, { detail, board, assets: opts.assets, viewer: opts.viewer, showAgents }))
+      walk(s.id, indent + '  ')
     }
   }
   walk(undefined, '')
-  for (const a of arrows) lines.push(describe(a, { detail }))
+  for (const a of arrows) lines.push(describe(a, { detail, viewer: opts.viewer, showAgents }))
 
   if (opts.problems) lines.push(...problemLines(opts.problems))
   if (opts.humanSince) lines.push(...humanLines(opts.humanSince.rev, opts.humanSince.lines))
+  if (opts.othersSince) {
+    for (const { agent, lines: agentLines } of opts.othersSince.byAgent) {
+      if (agentLines.length) lines.push(`${agent} since rev ${opts.othersSince.rev}:`, ...agentLines.map((l) => `- ${l}`))
+    }
+  }
   return lines.join('\n')
-}
-
-/** A table's cells as markdown rows, plus how to address them. */
-function tableLines(board: Board, table: Shape, indent: string): string[] {
-  const cells = childrenOf(board, table.id).filter((c) => c.kind !== 'arrow')
-  const cols = table.cols ?? 1
-  const rows: Shape[][] = []
-  for (let i = 0; i < cells.length; i += cols) rows.push(cells.slice(i, i + cols))
-  const cell = (c: Shape) => c.text.replace(/\n/g, '\\n').replace(/\|/g, '/')
-  const lines = rows.map((r) => `${indent}| ${r.map(cell).join(' | ')} |`)
-  const patterned = cells.every((c, i) => c.id === `${table.id}-r${Math.floor(i / cols) + 1}c${(i % cols) + 1}`)
-  lines.push(patterned ? `${indent}cells: ${table.id}-r<row>c<col>` : `${indent}cells by row: ${rows.map((r) => r.map((c) => c.id).join(' ')).join(' / ')}`)
-  return lines
 }
 
 function presenceLine(p: Presence): string {
@@ -176,16 +168,14 @@ function merge(changesets: Changeset[]): Change[] {
       if (prev.type === 'add' && c.type === 'remove') byId.delete(c.id)
       else if (prev.type === 'add') prev.after = { ...prev.after, ...c.after }
       else if (prev.type === 'remove' && c.type === 'add') {
-        // Removed, then put back (an undo): no change, or just the fields that differ.
         const [before, after] = [prev.before as Record<string, unknown>, c.after as Record<string, unknown>]
         const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]))
         if (!keys.length) byId.delete(c.id)
         else byId.set(c.id, { id: c.id, type: 'update', before: Object.fromEntries(keys.map((k) => [k, before[k] ?? null])), after: Object.fromEntries(keys.map((k) => [k, after[k] ?? null])) })
-      }
-      else if (c.type === 'remove') byId.set(c.id, { id: c.id, type: 'remove', before: { ...c.before, ...prev.before } })
+      } else if (c.type === 'remove') byId.set(c.id, { id: c.id, type: 'remove', before: { ...c.before, ...prev.before } })
       else {
         prev.before = { ...c.before, ...prev.before }
-        prev.after = { ...prev.after, ...c.after }
+        prev.after = { ...c.after, ...prev.after }
       }
     }
   }
@@ -202,7 +192,6 @@ function describeUpdate(c: Change, board: Board): string | undefined {
   const changed = (k: string) => k in a && JSON.stringify(a[k]) !== JSON.stringify(b[k])
   if (changed('text')) {
     const [before, after] = [String(b.text ?? ''), String(a.text ?? '')]
-    // For long texts, only what was added reads better than the whole before → after.
     if (before.length >= 30 && after.startsWith(before)) parts.push(`text: appended ${q(after.slice(before.length))}`)
     else parts.push(`text ${q(before)} → ${q(after)}`)
   }
@@ -212,7 +201,6 @@ function describeUpdate(c: Change, board: Board): string | undefined {
     const [ax, ay] = [a.x ?? now?.x, a.y ?? now?.y]
     if (pos(bx, by) !== pos(ax, ay)) parts.push(`moved ${pos(bx, by)} → ${pos(ax, ay)}`)
   }
-  // A shape that fits its text resizes when the text changes; that's not worth a mention.
   const refitted = changed('text') && !!now?.auto
   if ((changed('w') || changed('h')) && now?.kind !== 'pen' && !refitted) {
     const size = (w: unknown, h: unknown) => `${round10(Number(w))}x${round10(Number(h))}`
@@ -220,7 +208,7 @@ function describeUpdate(c: Change, board: Board): string | undefined {
     const to = size(a.w ?? now?.w, a.h ?? now?.h)
     if (from !== to) parts.push(`resized ${from} → ${to}`)
   }
-  for (const k of ['color', 'fill', 'stroke', 'size', 'layout', 'spacing', 'cols', 'heads', 'route', 'device', 'url', 'ui', 'icon', 'font', 'src']) {
+  for (const k of ['color', 'fill', 'stroke', 'size', 'radius', 'layout', 'spacing', 'cols', 'heads', 'route', 'via', 'icon', 'font', 'src']) {
     if (changed(k)) parts.push(`${k} ${b[k] ?? 'default'} → ${a[k] ?? 'default'}`)
   }
   if ((changed('from') || changed('to')) && now) parts.push(`now ${arrowLink(now)}`)
@@ -233,24 +221,18 @@ const GEOMETRY = new Set(['x', 'y', 'w', 'h'])
 /** Plain-language lines for what a run of changesets did, e.g. `api text "API" → "Gateway"`. */
 export function summarize(board: Board, changesets: Changeset[], limit = 12): string[] {
   const lines: string[] = []
-  // Shapes that only moved because their layout frame rearranged them get one line per frame.
   const rearranged = new Map<string, string[]>()
   const isLayout = (id?: string) => {
     const f = id ? getShape(board, id) : undefined
     return !!f && f.kind === 'frame' && !!f.layout && f.layout !== 'none'
   }
   const changes = merge(changesets)
-  // A new table is one line, not one per cell.
-  const newTables = new Set(changes.filter((c) => c.type === 'add' && (c.after as Shape).layout === 'table').map((c) => c.id))
   for (const c of changes) {
     if (c.type === 'add') {
       const s = getShape(board, c.id) ?? (c.after as Shape)
-      if (s.parent && newTables.has(s.parent)) continue
       const near = s.by === 'human' && s.kind !== 'pen' && s.kind !== 'arrow' && !isLayout(s.parent) ? whereIs(board, s) : undefined
-      const table = s.layout === 'table' ? ` · ${Math.ceil(childrenOf(board, s.id).length / (s.cols ?? 1))} rows × ${s.cols ?? 1} cols` : ''
-      lines.push(`+ ${describe(s, { withParent: true, board })}${table}${near ? ` · ${near}` : ''}`)
-    }
-    else if (c.type === 'remove') {
+      lines.push(`+ ${describe(s, { withParent: true, board })}${near ? ` · ${near}` : ''}`)
+    } else if (c.type === 'remove') {
       const s = c.before as Shape
       lines.push(`- ${s.kind === 'arrow' ? `arrow ${s.id} ${arrowLink(s)}` : `${kindName(s)} ${s.id}${s.text ? ' ' + q(s.text) : ''}`}`)
     } else {
@@ -268,17 +250,13 @@ export function summarize(board: Board, changesets: Changeset[], limit = 12): st
     }
   }
   for (const [frame, ids] of rearranged) {
-    const cells = getShape(board, frame)?.layout === 'table'
-    lines.push(!ids.length ? `${frame} resized to fit` : cells ? `${frame} rearranged its cells` : `${frame} rearranged its children (${ids.join(', ')} shifted)`)
+    lines.push(!ids.length ? `${frame} resized to fit` : `${frame} rearranged its children (${ids.join(', ')} shifted)`)
   }
   if (lines.length > limit) return [...lines.slice(0, limit), `...and ${lines.length - limit} more`]
   return lines
 }
 
-/**
- * Where a new shape sits relative to its closest neighbour (within 200px), e.g.
- * "right of q3, outside frame qs": that's how a sticky says which question it answers.
- */
+/** Where a new shape sits relative to its closest neighbour (within 200px). */
 function whereIs(board: Board, s: Shape): string | undefined {
   const gapX = (o: Shape) => Math.max(0, o.x - (s.x + s.w), s.x - (o.x + o.w))
   const gapY = (o: Shape) => Math.max(0, o.y - (s.y + s.h), s.y - (o.y + o.h))
@@ -295,4 +273,18 @@ function whereIs(board: Board, s: Shape): string | undefined {
 /** Human changesets after `rev`, summarized. */
 export function humanChangesSince(board: Board, rev: number, limit = 12): string[] {
   return summarize(board, board.log.filter((cs) => cs.rev > rev && cs.by === 'human'), limit)
+}
+
+/** Changesets made by other named agents after `rev`, grouped by agent. */
+export function otherAgentChangesSince(board: Board, rev: number, viewer?: string, limit = 12): { agent: string; lines: string[] }[] {
+  const byAgent = new Map<string, Changeset[]>()
+  for (const cs of board.log) {
+    if (cs.rev <= rev || cs.by !== 'agent') continue
+    const name = cs.agent ?? 'agent'
+    if (viewer && name === viewer) continue
+    byAgent.set(name, [...(byAgent.get(name) ?? []), cs])
+  }
+  return [...byAgent.entries()]
+    .map(([agent, list]) => ({ agent, lines: summarize(board, list, limit) }))
+    .filter((entry) => entry.lines.length > 0)
 }

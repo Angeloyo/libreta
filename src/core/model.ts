@@ -1,14 +1,12 @@
 // The board document. Shapes carry meaning (ids, parent frame, layout intent, author),
 // and arrows only reference the shapes they connect: their path is computed when drawn.
 
-import type { Control, Device } from './ui.ts'
-
 export type Kind = 'box' | 'ellipse' | 'diamond' | 'text' | 'sticky' | 'frame' | 'image' | 'arrow' | 'pen'
 export type Color = 'black' | 'grey' | 'blue' | 'violet' | 'green' | 'yellow' | 'orange' | 'red' | 'pink'
 export type Fill = 'none' | 'light' | 'solid'
 export type Stroke = 'solid' | 'dashed' | 'dotted'
 export type Size = 's' | 'm' | 'l' | 'xl'
-export type Layout = 'none' | 'row' | 'col' | 'grid' | 'table'
+export type Layout = 'none' | 'row' | 'col' | 'grid'
 export type Heads = 'end' | 'both' | 'none'
 export type Author = 'human' | 'agent'
 
@@ -28,7 +26,7 @@ export interface Shape {
   fill: Fill
   stroke: Stroke
   size: Size
-  /** The frame this shape lives in. */
+  /** The frame or image this shape lives in. */
   parent?: string
   /**
    * How the size follows the text: 'size' (width and height), 'height' (the width was set,
@@ -41,26 +39,27 @@ export interface Shape {
   cols?: number
   /** Frames: a group lays out its children and draws nothing (no box, title or padding). */
   group?: boolean
-  /** Frames: a screen, drawn as this device, with a web address for a desktop browser. */
-  device?: Device
-  url?: string
-  /** Boxes: drawn as this control (button, input, toggle, ...). */
-  ui?: Control
   /** An icon in front of the text (see icons.ts), e.g. "bell". */
   icon?: string
   /** 'mono' sets the text in a monospace font (code, payloads). Default: the hand-drawn font. */
   font?: 'mono'
   src?: string
+  /** Boxes: optional corner radius (e.g. rounded cards or nodes). */
+  radius?: number
   /** Arrows. */
   from?: End
   to?: End
   heads?: Heads
   /** Arrows: 'straight' goes straight through whatever is in the way (default: routes around it). */
   route?: 'straight'
+  /** Arrows: optional explicit waypoints the path passes through. */
+  via?: [number, number][]
   /** Pen strokes: [x, y, pressure] relative to the shape's x/y. */
   points?: number[][]
   /** Who created the shape. */
   by: Author
+  /** Which agent created the shape, when `by` is 'agent' (e.g. "antigravity", "codex", "claude"). */
+  agent?: string
   /** Placed by hand: layout and the agent's placement never move it. */
   pinned?: boolean
 }
@@ -79,7 +78,7 @@ export interface Change {
 export interface Changeset {
   rev: number
   by: Author
-  /** Which agent, when `by` is 'agent' (e.g. "claude", "codex"). */
+  /** Which agent, when `by` is 'agent' (e.g. "antigravity", "codex", "claude"). */
   agent?: string
   label?: string
   at: number

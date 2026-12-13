@@ -73,7 +73,7 @@ export function lint(board: Board): Problem[] {
     }
     const name = `${arrow.id} (${endId(arrow.from) ?? 'point'} -> ${endId(arrow.to) ?? 'point'})`
     for (const s of solids) {
-      if (!ends.has(s.id) && arrow.route !== 'straight' && pathHitsRect(route.points, inflate(s, -2))) {
+      if (!ends.has(s.id) && arrow.route !== 'straight' && !arrow.via?.length && pathHitsRect(route.points, inflate(s, -2))) {
         problems.push({ ids: [arrow.id, s.id], message: `arrow ${name} passes through ${s.id} — move a shape to clear the path` })
       }
       if (route.label && intersects(route.label, s, 2) && !contains(s, route.label)) {
