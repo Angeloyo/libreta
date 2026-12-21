@@ -3,7 +3,7 @@
 
 import { getShape, type Board, type Rect, type Shape } from '../../core/model.ts'
 import { boardBounds, drawOrder, renderShape } from '../../core/render.ts'
-import { fit, toBoard, visibleRect, zoomAt, type Camera } from './camera.ts'
+import { fit, toBoard, visibleRect, wheelPixels, wheelZoomFactor, zoomAt, ZOOM_STEP, type Camera } from './camera.ts'
 
 const SVG = 'http://www.w3.org/2000/svg'
 const GRID = 24
@@ -69,9 +69,28 @@ export class CanvasView {
   }
 
   fitToContent(): void {
+    this.stopAnimation()
     const bounds = this.board && boardBounds(this.board)
     const { w, h } = this.size
     this.setCamera(bounds ? fit(bounds, w, h) : { x: -w / 2, y: -h / 2, zoom: 1 })
+  }
+
+  zoomBy(factor: number): void {
+    this.stopAnimation()
+    const { w, h } = this.size
+    this.setCamera(zoomAt(this.cam, factor, w / 2, h / 2))
+  }
+
+  zoomIn(): void {
+    this.zoomBy(ZOOM_STEP)
+  }
+
+  zoomOut(): void {
+    this.zoomBy(1 / ZOOM_STEP)
+  }
+
+  resetZoom(): void {
+    this.zoomBy(1 / this.cam.zoom)
   }
 
   visible() {
@@ -92,10 +111,11 @@ export class CanvasView {
     this.stopAnimation()
     const r = this.root.getBoundingClientRect()
     if (e.ctrlKey || e.metaKey) {
-      // Pinch on a trackpad arrives as ctrl+wheel.
-      this.setCamera(zoomAt(this.cam, Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top))
+      this.setCamera(zoomAt(this.cam, wheelZoomFactor(e), e.clientX - r.left, e.clientY - r.top))
     } else {
-      this.setCamera({ ...this.cam, x: this.cam.x + e.deltaX / this.cam.zoom, y: this.cam.y + e.deltaY / this.cam.zoom })
+      const dx = wheelPixels(e.deltaX, e.deltaMode)
+      const dy = wheelPixels(e.deltaY, e.deltaMode)
+      this.setCamera({ ...this.cam, x: this.cam.x + dx / this.cam.zoom, y: this.cam.y + dy / this.cam.zoom })
     }
   }
 

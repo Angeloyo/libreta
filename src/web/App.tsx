@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { AgentPill } from './AgentPill.tsx'
+import { MAX_ZOOM, MIN_ZOOM } from './canvas/camera.ts'
 import { Canvas } from './canvas/Canvas.tsx'
 import type { Editor } from './canvas/editor.ts'
 import type { CanvasView } from './canvas/view.ts'
 import { HistoryPanel } from './HistoryPanel.tsx'
-import { CloseIcon, HelpIcon, HistoryIcon, MoonIcon, PlusIcon, SidebarIcon, SunIcon, UndoIcon } from './icons.tsx'
+import { CloseIcon, FitIcon, HelpIcon, HistoryIcon, MinusIcon, MoonIcon, PlusIcon, SidebarIcon, SunIcon, UndoIcon } from './icons.tsx'
 import { Sidebar } from './Sidebar.tsx'
 import { agentCssVars, agentLabel, clearErrors, connect, fromHash, openBoard, restoreRev, showRev, toggleHistory, undoAgent, useStore } from './store.ts'
 import { useTheme } from './theme.ts'
@@ -123,9 +124,36 @@ export function App() {
             </button>
           )}
           {state.board && (
-            <button className="hdr-btn num" onClick={() => view.current?.fitToContent()} title="Fit to content (⇧1)">
-              {Math.round(zoom * 100)}%
-            </button>
+            <div className="zoom-controls" role="group" aria-label="Zoom controls">
+              <button
+                onClick={() => view.current?.zoomOut()}
+                disabled={zoom <= MIN_ZOOM + 1e-4}
+                title="Zoom out (⌘−)"
+                aria-label="Zoom out"
+              >
+                <MinusIcon size={13} />
+              </button>
+              <button
+                className="zoom-pct num"
+                onClick={() => view.current?.resetZoom()}
+                title="Reset zoom to 100% (⌘0)"
+                aria-label={`Zoom ${Math.round(zoom * 100)}%, reset to 100%`}
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+              <button
+                onClick={() => view.current?.zoomIn()}
+                disabled={zoom >= MAX_ZOOM - 1e-4}
+                title="Zoom in (⌘+)"
+                aria-label="Zoom in"
+              >
+                <PlusIcon size={13} />
+              </button>
+              <span className="zoom-sep" aria-hidden="true" />
+              <button onClick={() => view.current?.fitToContent()} title="Fit to content (⇧1)" aria-label="Fit to content">
+                <FitIcon size={13} />
+              </button>
+            </div>
           )}
           <button className="icon-btn" onClick={toggleTheme} title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} aria-label="Toggle theme">
             {theme === 'dark' ? <SunIcon size={15} /> : <MoonIcon size={15} />}
