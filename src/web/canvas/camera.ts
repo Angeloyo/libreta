@@ -10,6 +10,39 @@ export interface Camera {
 
 export const MIN_ZOOM = 0.1
 export const MAX_ZOOM = 4
+export const ZOOM_STEP = 1.25
+
+export interface WheelLike {
+  deltaY: number
+  deltaMode: number
+  ctrlKey: boolean
+  metaKey: boolean
+}
+
+/** Normalizes a wheel delta into pixels across pixel, line, and page delta modes. */
+export function wheelPixels(delta: number, deltaMode: number): number {
+  if (deltaMode === 1) return delta * 32
+  if (deltaMode === 2) return delta * 400
+  return delta
+}
+
+/**
+ * Computes a smooth zoom factor from a wheel event.
+ * Trackpad pinches arrive as ctrl+wheel with small pixel deltas; mouse wheels and ⌘+scroll
+ * produce much larger (and often OS-accelerated) deltas, so they use a gentler sensitivity
+ * and a per-event cap to avoid jumping straight to min/max zoom.
+ */
+export function wheelZoomFactor(e: WheelLike): number {
+  if (!e.deltaY) return 1
+  const isPinch = e.ctrlKey && !e.metaKey && e.deltaMode === 0 && Math.abs(e.deltaY) < 40
+  if (isPinch) {
+    const step = Math.max(-0.25, Math.min(0.25, -e.deltaY * 0.01))
+    return Math.exp(step)
+  }
+  const dy = wheelPixels(e.deltaY, e.deltaMode)
+  const step = Math.max(-0.12, Math.min(0.12, -dy * 0.0018))
+  return Math.exp(step)
+}
 
 export function toBoard(cam: Camera, sx: number, sy: number): [number, number] {
   return [cam.x + sx / cam.zoom, cam.y + sy / cam.zoom]

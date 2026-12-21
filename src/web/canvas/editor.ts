@@ -7,7 +7,6 @@ import { descendants, moveTo, placeInFreeSpot, resizeImage } from '../../core/la
 import { childrenOf, getShape, imageFit, nextId, type Board, type Kind, type Rect, type Shape } from '../../core/model.ts'
 import type { Op } from '../../core/ops.ts'
 import { FONT_FAMILY, FONT_FAMILY_MONO, fontSizeOf, LINE_HEIGHT, textArea, textWidth } from '../../core/text.ts'
-import { zoomAt } from './camera.ts'
 import { containerAt, shapeAt, shapesIn } from './hit.ts'
 import { redo, undo, uploadImage } from '../store.ts'
 import type { CanvasView } from './view.ts'
@@ -382,7 +381,6 @@ export class Editor {
 
   private key(e: KeyboardEvent, down: boolean): void {
     if (this.textarea || (e.target as HTMLElement).closest?.('input, textarea')) return
-    if (this.readOnly && e.key !== ' ') return
     if (e.key === ' ') {
       this.space = down
       this.view.root.classList.toggle('pan-ready', down)
@@ -391,6 +389,26 @@ export class Editor {
     }
     if (!down) return
     const mod = e.metaKey || e.ctrlKey
+    if (mod && (e.key === '=' || e.key === '+')) {
+      e.preventDefault()
+      this.view.zoomIn()
+      return
+    }
+    if (mod && (e.key === '-' || e.key === '_')) {
+      e.preventDefault()
+      this.view.zoomOut()
+      return
+    }
+    if (mod && e.key === '0') {
+      e.preventDefault()
+      this.view.resetZoom()
+      return
+    }
+    if (e.shiftKey && e.code === 'Digit1') {
+      this.view.fitToContent()
+      return
+    }
+    if (this.readOnly) return
     if (mod && e.key.toLowerCase() === 'z') {
       e.preventDefault()
       if (e.shiftKey) redo()
@@ -398,18 +416,6 @@ export class Editor {
     } else if (mod && e.key.toLowerCase() === 'd') {
       e.preventDefault()
       this.duplicateSelection()
-    } else if (mod && (e.key === '=' || e.key === '+')) {
-      e.preventDefault()
-      const { w, h } = this.view.size
-      this.view.setCamera(zoomAt(this.view.cam, 1.25, w / 2, h / 2))
-    } else if (mod && e.key === '-') {
-      e.preventDefault()
-      const { w, h } = this.view.size
-      this.view.setCamera(zoomAt(this.view.cam, 0.8, w / 2, h / 2))
-    } else if (mod && e.key === '0') {
-      e.preventDefault()
-      const { w, h } = this.view.size
-      this.view.setCamera(zoomAt(this.view.cam, 1 / this.view.cam.zoom, w / 2, h / 2))
     } else if (e.key === 'Backspace' || e.key === 'Delete') this.deleteSelection()
     else if (e.key.startsWith('Arrow') && this.selection.length) {
       e.preventDefault()
@@ -428,8 +434,7 @@ export class Editor {
     } else if (mod && e.key === 'a') {
       e.preventDefault()
       this.select(this.board()?.shapes.map((s) => s.id) ?? [])
-    } else if (e.shiftKey && e.code === 'Digit1') this.view.fitToContent()
-    else if (!mod && !e.altKey && SHORTCUTS[e.key]) this.setTool(SHORTCUTS[e.key])
+    } else if (!mod && !e.altKey && SHORTCUTS[e.key]) this.setTool(SHORTCUTS[e.key])
   }
 
   // ---- Text editing ----
